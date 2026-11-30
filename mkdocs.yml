@@ -1,0 +1,24 @@
+site_name: Backstage — the everesto.live developer portal
+site_description: How the portal is built, how its flows work, where its data lives, how it is deployed and run
+nav:
+  - Start here: index.md
+  - Architecture: architecture.md
+  - How the main flows work: flows.md
+  - Data model: data.md
+  - Permissions & roles: permissions.md
+  - Deployment & configuration: deployment.md
+  - Operations runbook: operations.md
+  - Design decisions: decisions.md
+  - Glossary: glossary.md
+plugins:
+  - techdocs-core
+markdown_extensions:
+  - admonition
+  - pymdownx.details
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.tabbed:
+      alternate_style: true
