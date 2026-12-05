@@ -32,6 +32,7 @@ export type Space = {
   gitopsRepos: string[];
   viewers?: string[];        // read-only members (no GitHub team needed — repos are public)
   sonarProjects?: string[];  // SonarQube project keys of the space's applications
+  sonarRepos?: { repo: string; key: string }[]; // CI repo → its SonarQube project (SONAR_TOKEN check)
 };
 
 const slugOf = (e: any) => String(e.metadata?.annotations?.['github.com/project-slug'] ?? '').split('/')[1];
@@ -74,6 +75,9 @@ export async function readSpaces(getEntities: (filter: Record<string, string>) =
       members,
       viewers: membersOf(groups.find(g => g.metadata.name === `${name}-viewers`)),
       sonarProjects: comps.filter(inSpace).map(e => e.metadata?.annotations?.['sonarqube.org/project-key']).filter(Boolean),
+      sonarRepos: comps.filter(inSpace)
+        .map(e => ({ repo: slugOf(e), key: e.metadata?.annotations?.['sonarqube.org/project-key'] }))
+        .filter((x): x is { repo: string; key: string } => !!x.repo && !!x.key),
       // + repos registered to the space that have no catalog entry yet (imported, pull request not merged yet)
       ciRepos: [...new Set([
         ...comps.filter(inSpace).map(slugOf).filter(Boolean),

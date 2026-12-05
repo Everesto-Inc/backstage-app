@@ -334,10 +334,20 @@ export const RealQualityTab = ({ entity }: { entity: Entity }) => {
     return note(`SonarQube project ${key} not found`, <>It is created by the first CI run on main with the SonarQube step — run a build
       (pipeline card → <b>Run build</b>). If builds already ran, check the <b>SonarQube</b> step in the last run's log. {open}</>);
   }
+  if (!s.analysed && d?.scanners?.sonarqube === 'skipped') {
+    return note('CI skipped SonarQube — the repository had no SONAR_TOKEN', <>The access sync (every 30 min, or <b>Sync now</b> on the
+      space's Members tab) stores a new token for every application that misses one. Then <b>Run build</b> on the pipeline card — that run
+      uploads the first analysis. {open}</>);
+  }
   if (!s.analysed) return note('Not analysed yet', <>The project exists but no analysis has finished — the next CI run on main fills this tab. {open}</>);
   const num = (n?: number) => (n === undefined ? '—' : n);
   const pctv = (n?: number) => (n === undefined ? '—' : `${n.toFixed(1)} %`);
-  const debt = s.debtMinutes === undefined ? '—' : s.debtMinutes >= 480 ? `${Math.round(s.debtMinutes / 480)} d` : s.debtMinutes >= 60 ? `${Math.round(s.debtMinutes / 60)} h` : `${s.debtMinutes} min`;
+  const debtText = (m: number) => {
+    if (m >= 480) return `${Math.round(m / 480)} d`; // SonarQube: 1 day = 8 h
+    if (m >= 60) return `${Math.round(m / 60)} h`;
+    return `${m} min`;
+  };
+  const debt = s.debtMinutes === undefined ? '—' : debtText(s.debtMinutes);
   return (
     <Grid container spacing={2}>
       <Grid item xs={12} md={4}>

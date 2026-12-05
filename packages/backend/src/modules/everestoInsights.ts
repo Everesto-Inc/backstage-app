@@ -23,7 +23,7 @@ import { ROLE, ToolChange, allowed, appInfo, commit, deleteApp, readFile, setToo
 import { builds, createDeployment, deleteDeployment, deploy, devHost, newEsoLogin, nsKeyOf, promote, secretDelete, secretSet, secretsList, setupCommands } from './everestoDeploy';
 import { configList, configSet } from './everestoConfigEnv';
 import { gh, githubToken } from './everestoActions';
-import { syncSonarAccess } from './everestoSonarAccess';
+import { syncSonarAccess, syncSonarTokens } from './everestoSonarAccess';
 import { appDashboard, dashboardLink, syncGrafana } from './everestoGrafana';
 import { readRegistry } from './everestoRegistry';
 import { collectFacts, levelOf, scoreChecks } from './everestoScorecard';
@@ -460,8 +460,12 @@ export const everestoInsightsPlugin = createBackendPlugin({
           const spaces = await readSpaces(getEntities, await readRegistry(await githubToken(config, OWNER), true));
           const github = await syncGithubAccess(config, spaces, dryRun, owners, only);
           // SonarQube follows the same roles (its own failure never blocks the GitHub part)
-          const sonar = await syncSonarAccess(config, only ? spaces.filter(s => s.name === only) : spaces, dryRun, owners)
+          const sonarAccess = await syncSonarAccess(config, only ? spaces.filter(s => s.name === only) : spaces, dryRun, owners)
             .catch(e => ({ actions: [], warnings: [`SonarQube sync failed: ${e}`] }));
+          // every app with SonarQube ON keeps its SONAR_TOKEN (else CI skips the analysis silently)
+          const sonarTokens = await syncSonarTokens(config, only ? spaces.filter(s => s.name === only) : spaces, dryRun)
+            .catch(e => ({ actions: [], warnings: [`SonarQube token check failed: ${e}`] }));
+          const sonar = { actions: [...sonarAccess.actions, ...sonarTokens.actions], warnings: [...sonarAccess.warnings, ...sonarTokens.warnings] };
           // Grafana: one org per space, its members, dashboards from <app>-gitops/grafana/ (own failure never blocks)
           const grafana = await syncGrafana(config, await githubToken(config, OWNER), only ? spaces.filter(s => s.name === only) : spaces, dryRun, owners)
             .catch(e => ({ actions: [], warnings: [`Grafana sync failed: ${e}`] }));

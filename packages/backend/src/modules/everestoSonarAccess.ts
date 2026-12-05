@@ -19,7 +19,8 @@
  *             let it read PRIVATE projects, and Backstage's Quality / pipeline cards read measures with that token.
  */
 import { Config } from '@backstage/config';
-import { sonarApi } from './everestoActions';
+import { gh, githubToken, sonarApi, sonarProvision } from './everestoActions';
+import { OWNER } from './everestoManage';
 import { ownerRemovals } from './everestoAccess';
 import type { Space } from './everestoAccess';
 
@@ -109,7 +110,7 @@ export async function syncSonarAccess(config: Config, spaces: Space[], dryRun: b
     if (!id) { for (const l of want) out.actions.push(`SonarQube: add ${l} to ${group}`); return; }
     const mem = await call('GET', `/api/v2/authorizations/group-memberships?groupId=${id}&pageSize=500`);
     const memberships = (mem.json?.groupMemberships ?? []) as { id: string; userId: string }[];
-    const loginOfUser = new Map([...byGithub.entries()].map(([gh, u]) => [u.id, gh]));
+    const loginOfUser = new Map([...byGithub.entries()].map(([login, u]) => [u.id, login]));
     const have = memberships.map(m => loginOfUser.get(m.userId) ?? `#${m.userId}`);
     const { add, remove } = diff({ [group]: want }, { [group]: have });
     for (const [, l] of add) await act(`add ${l} to ${group}`, () => call('POST', '/api/v2/authorizations/group-memberships', { groupId: id, userId: byGithub.get(l)!.id }));
@@ -189,6 +190,28 @@ export async function syncSonarAccess(config: Config, spaces: Space[], dryRun: b
     for (const perm of su as string[]) {
       if (!ALL_PERMS.includes(perm)) continue;
       await act(`${p.key}: take ${perm} from sonar-users (no DevOps Space)`, () => api.post('/api/permissions/remove_group', { projectKey: p.key, groupName: 'sonar-users', permission: perm }));
+    }
+  }
+  return out;
+}
+
+/**
+ * Every application with SonarQube ON must have the repo secret SONAR_TOKEN — without it Loop SKIPS the analysis
+ * silently ("SonarQube skipped — no SONAR_TOKEN") and the Quality tab stays empty. Missing → a fresh project-only
+ * analysis token is stored (the project itself is kept). The app's next CI run on main uploads the analysis.
+ */
+export async function syncSonarTokens(config: Config, spaces: Space[], dryRun: boolean): Promise<Report> {
+  const out: Report = { actions: [], warnings: [] };
+  try { sonarApi(config); } catch { return out; } // SonarQube not configured — reported by syncSonarAccess
+  const token = await githubToken(config, OWNER);
+  for (const space of spaces) {
+    for (const { repo, key } of space.sonarRepos ?? []) {
+      const sec = await gh(token, 'GET', `/repos/${OWNER}/${repo}/actions/secrets/SONAR_TOKEN`);
+      if (sec.ok) continue;
+      if (sec.status !== 404) { out.warnings.push(`SonarQube: cannot check SONAR_TOKEN of ${repo} (HTTP ${sec.status})`); continue; }
+      out.actions.push(`SonarQube: ${repo} has no SONAR_TOKEN (CI skips the analysis) → new analysis token for project ${key}`);
+      if (dryRun) continue;
+      await sonarProvision(config, OWNER, repo, key).catch(e => out.warnings.push(`SonarQube: token for ${repo} failed: ${e}`));
     }
   }
   return out;
