@@ -39,6 +39,39 @@ import { STACKS, Stack } from './everestoLoop';
 const OWNER = 'Everesto-Inc';
 const TTL_MS = 120_000;
 
+const nameOf = (e: { metadata: { name: string } }) => e.metadata.name;
+
+/** Pure: the repos the app registry puts in a space. */
+const reposOf = (registry: Record<string, string>, space: string) =>
+  Object.entries(registry).filter(([, sp]) => sp === space).map(([r]) => r);
+
+/** Pure: the caller's roles in a space, from their group refs. */
+const rolesIn = (refs: string[], space: string) =>
+  ['managers', 'maintainers', 'developers', 'viewers'].filter(r => refs.includes(`group:default/${space}-${r}`));
+
+const isFailing = (k: any) => k.state === 'fail';
+const failingCi = (c: any) => c.checks?.some((k: any) => k.id === 'ci' && isFailing(k));
+
+/** Pure: home-page summary of a space's scorecards (cards that failed to load are skipped). */
+const cardSummary = (cards: any[]) => {
+  const ok = cards.filter(Boolean);
+  return {
+    silverPlus: ok.filter(c => c.level === 'silver' || c.level === 'gold').length,
+    failingCi: ok.filter(failingCi).length,
+    toFix: ok.reduce((n, c) => n + (c.checks ?? []).filter(isFailing).length, 0),
+  };
+};
+
+/** Pure: a GitHub search hit → the pull request the home page lists. */
+const prItem = (i: any) => ({
+  repo: specText(i.repository_url).split('/').pop(), number: i.number, title: i.title, url: i.html_url,
+  author: i.user?.login, updatedAt: i.updated_at, draft: !!i.draft,
+});
+
+type Workloads = { deployments?: { replicas: number }[]; events?: { reason: string; message: string }[] } | undefined;
+const replicasOf = (wl: Workloads) => wl?.deployments?.reduce((n, d) => n + d.replicas, 0);
+const eventLines = (wl: Workloads) => wl?.events?.map(e => `${e.reason}: ${e.message}`);
+
 /** Pure: a plausible e-mail address — one @, no spaces, a dot inside the domain (string checks: no backtracking regex). */
 export function isEmail(v: string): boolean {
   const parts = v.split('@');
@@ -125,7 +158,7 @@ export const everestoInsightsPlugin = createBackendPlugin({
           const refs = await expandEntityAdmins(u.ownershipEntityRefs, async entity => (await catalog.getEntities(
             { filter: { kind: 'System', 'spec.domain': entity, 'metadata.labels.everesto.live/level': 'space' }, fields: ['metadata.name'] },
             { credentials: await auth.getOwnServiceCredentials() },
-          )).items.map(e => e.metadata.name));
+          )).items.map(nameOf));
           return { refs, who: u.userEntityRef.replace(/^user:default\//, '') };
         };
         const fail = (res: express.Response, e: any) => {
@@ -345,6 +378,8 @@ export const everestoInsightsPlugin = createBackendPlugin({
           scoreCache.set(repo, { at: Date.now(), data });
           return data;
         };
+        const scoreOrError = (r: string, space: string) => scoreOf(r, space).catch(e => ({ repo: r, space, error: String(e?.message ?? e) }));
+        const scoreOrUndefined = (r: string, space: string) => scoreOf(r, space).catch(() => undefined);
         router.get('/apps/:repo/scorecard', async (req, res) => {
           const { repo } = req.params;
           if (!validRepo(repo)) { res.status(400).json({ error: 'invalid repo name' }); return; }
@@ -360,8 +395,8 @@ export const everestoInsightsPlugin = createBackendPlugin({
             const { refs } = await caller(req);
             if (!allowed(refs, space, [...ROLE.MEMBER])) { res.status(403).json({ error: `only members of ${space} can see its scorecards` }); return; }
             const registry = await readRegistry(await githubToken(config, OWNER));
-            const repos = Object.entries(registry).filter(([, s]) => s === space).map(([r]) => r).sort((a, b) => a.localeCompare(b));
-            const apps = await Promise.all(repos.map(r => scoreOf(r, space).catch(e => ({ repo: r, space, error: String(e?.message ?? e) }))));
+            const repos = reposOf(registry, space).sort((a, b) => a.localeCompare(b));
+            const apps = await Promise.all(repos.map(r => scoreOrError(r, space)));
             res.json({ space, apps });
           } catch (e) { fail(res, e); }
         });
@@ -376,20 +411,13 @@ export const everestoInsightsPlugin = createBackendPlugin({
             const registry = await readRegistry(await githubToken(config, OWNER));
             const mine = systems.map(sys => {
               const space = sys.metadata.name;
-              const roles = ['managers', 'maintainers', 'developers', 'viewers'].filter(r => refs.includes(`group:default/${space}-${r}`));
+              const roles = rolesIn(refs, space);
               return { space, title: sys.metadata.title ?? space, entity: specText(sys.spec?.domain), roles: owner ? ['owner', ...roles] : roles };
             }).filter(x => x.roles.length);
             const out = await Promise.all(mine.map(async x => {
-              const repos = Object.entries(registry).filter(([, sp]) => sp === x.space).map(([r]) => r);
-              const cards = await Promise.all(repos.map(r => scoreOf(r, x.space).catch(() => undefined))) as any[];
-              const ok = cards.filter(Boolean);
-              return {
-                ...x,
-                apps: repos.length,
-                silverPlus: ok.filter(c => c.level === 'silver' || c.level === 'gold').length,
-                failingCi: ok.filter(c => c.checks?.some((k: any) => k.id === 'ci' && k.state === 'fail')).length,
-                toFix: ok.reduce((n, c) => n + (c.checks ?? []).filter((k: any) => k.state === 'fail').length, 0),
-              };
+              const repos = reposOf(registry, x.space);
+              const cards = await Promise.all(repos.map(r => scoreOrUndefined(r, x.space)));
+              return { ...x, apps: repos.length, ...cardSummary(cards) };
             }));
             res.json({ owner, spaces: out });
           } catch (e) { fail(res, e); }
@@ -404,10 +432,7 @@ export const everestoInsightsPlugin = createBackendPlugin({
             const search = async (q: string) => {
               const r = await gh(token, 'GET', `/search/issues?q=${encodeURIComponent(['is:pr is:open org:', OWNER, ' ', q].join(''))}&sort=updated&per_page=20`);
               if (!r.ok) throw err(r.status === 403 || r.status === 429 ? 429 : 502, 'GitHub search is busy — try again in a minute');
-              return ((r.json?.items ?? []) as any[]).map(i => ({
-                repo: specText(i.repository_url).split('/').pop(), number: i.number, title: i.title, url: i.html_url,
-                author: i.user?.login, updatedAt: i.updated_at, draft: !!i.draft,
-              }));
+              return ((r.json?.items ?? []) as any[]).map(prItem);
             };
             const [toReview, mine] = await Promise.all([search(`review-requested:${who}`), search(`author:${who}`)]);
             const data = { toReview, mine };
@@ -435,7 +460,7 @@ export const everestoInsightsPlugin = createBackendPlugin({
               ]);
               const steps = explainStatus({
                 env: envName, repo, namespace, clusterReadable: argo !== undefined, gitConfigured: !!git, argo, ...eso,
-                pods: wl?.pods, replicas: wl?.deployments?.reduce((n, d) => n + d.replicas, 0), events: wl?.events?.map(e => `${e.reason}: ${e.message}`), url,
+                pods: wl?.pods, replicas: replicasOf(wl), events: eventLines(wl), url,
               });
               return { env: envName, namespace, steps };
             }));

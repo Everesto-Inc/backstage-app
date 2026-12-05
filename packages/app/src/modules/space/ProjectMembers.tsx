@@ -81,6 +81,9 @@ const ChangeResult = ({ result }: { result: { done: string[]; warn: string[] } }
   );
 };
 
+
+/** Pure: the list with `item` added (on) or removed (off). */
+const toggled = <T,>(list: T[], item: T, on: boolean) => (on ? [...list, item] : list.filter(x => x !== item));
 export const ProjectMembers = () => {
   const classes = useStyles();
   const { entity } = useEntity();
@@ -197,7 +200,7 @@ export const ProjectMembers = () => {
                 {givable.map(r => (
                   <FormControlLabel key={r} label={<span><b>{ROLE_LABEL[r]}</b> <Typography component="span" variant="caption" color="textSecondary">{ROLE_RIGHTS[r]}</Typography></span>}
                     control={<Checkbox color="primary" checked={roles.includes(r)}
-                      onChange={e => setRoles(cur => (e.target.checked ? [...cur, r] : cur.filter(x => x !== r)))} />} />
+                      onChange={e => setRoles(cur => toggled(cur, r, e.target.checked))} />} />
                 ))}
               </Box>
               <Box display="flex" style={{ gap: 12 }} mt={2}>
