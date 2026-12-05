@@ -138,6 +138,166 @@ export function codeowners(space: string, kind: 'ci' | 'gitops') {
     : `${head}*                    ${t('maintainers')} ${t('managers')}\n/apps/prod/          ${t('managers')}\n/argocd/argocd-prod.yaml ${t('managers')}\n/.github/            ${t('managers')}\n`;
 }
 
+type GhResult = { ok: boolean; status: number };
+type SyncCtx = {
+  token: string;
+  appId: number;
+  report: AccessReport;
+  act: (what: string, fn: () => Promise<GhResult>) => Promise<void>;
+  orgMembers: Set<string>;
+  pending: Set<string>;
+};
+
+type TeamRole = (typeof ROLES)[number];
+
+const lowerLogins = (list: any[] | undefined) => (list ?? []).map((m: any) => String(m.login).toLowerCase());
+/** Pending invitations: logins (invitations by e-mail have none → ''). */
+const lowerLoginsOrEmpty = (list: any[] | undefined) => (list ?? []).map((i: any) => String(i.login ?? '').toLowerCase());
+
+async function orgMembersOf(token: string) {
+  const orgMembers = new Set<string>();
+  for (let page = 1; page < 20; page++) {
+    const r = await gh(token, 'GET', `/orgs/${OWNER}/members?per_page=100&page=${page}`);
+    const list = (r.json ?? []) as any[];
+    list.forEach(m => orgMembers.add(String(m.login).toLowerCase()));
+    if (list.length < 100) break;
+  }
+  return orgMembers;
+}
+
+/** The team (created when missing). */
+async function ensureTeam(ctx: SyncCtx, team: string, what: string, body: Record<string, unknown>) {
+  let t = await gh(ctx.token, 'GET', `/orgs/${OWNER}/teams/${team}`);
+  if (t.status === 404) {
+    await ctx.act(what, () => gh(ctx.token, 'POST', `/orgs/${OWNER}/teams`, body));
+    t = await gh(ctx.token, 'GET', `/orgs/${OWNER}/teams/${team}`);
+  }
+  return t;
+}
+
+/** Repo permissions of one space team — current ones read once (GitHub names push "write", pull "read"). */
+async function syncTeamRepos(ctx: SyncCtx, space: Space, role: TeamRole, team: string, teamId: unknown) {
+  const teamRepos = teamId ? ((await gh(ctx.token, 'GET', `/orgs/${OWNER}/teams/${team}/repos?per_page=100`)).json ?? []) as any[] : [];
+  const repoPerms = new Map(teamRepos.map(r => [String(r.name), apiPermission(String(r.role_name ?? ''))]));
+  for (const [kind, repos] of [['ci', space.ciRepos], ['gitops', space.gitopsRepos]] as const) {
+    const perm = permissionFor(role, kind);
+    if (!perm) continue;
+    for (const repo of repos.filter(r => repoPerms.get(r) !== perm)) {
+      const has = repoPerms.get(repo);
+      await ctx.act(`team ${team}: ${perm} on ${repo}${when(has, ' (was ', has, ')')}`,
+        () => gh(ctx.token, 'PUT', `/orgs/${OWNER}/teams/${team}/repos/${OWNER}/${repo}`, { permission: perm }));
+    }
+  }
+}
+
+/** One wanted member who is not in the team yet: add (org member), wait (invited) or invite. */
+async function addTeamMember(ctx: SyncCtx, user: string, team: string, teamId: unknown) {
+  if (ctx.orgMembers.has(user)) {
+    await ctx.act(`add ${user} to team ${team}`, () => gh(ctx.token, 'PUT', `/orgs/${OWNER}/teams/${team}/memberships/${user}`, { role: 'member' }));
+    return;
+  }
+  if (ctx.pending.has(user)) {
+    ctx.report.warnings.push(`${user}: org invitation pending — accept it on github.com/orgs/${OWNER}/invitation`);
+    return;
+  }
+  const u = await gh(ctx.token, 'GET', `/users/${user}`);
+  if (!u.ok) { ctx.report.warnings.push(`${user}: no such GitHub user`); return; }
+  await ctx.act(`invite ${user} to ${OWNER} (team ${team})`, () => gh(ctx.token, 'POST', `/orgs/${OWNER}/invitations`, {
+    invitee_id: u.json.id, role: 'direct_member', ...(teamId ? { team_ids: [teamId] } : {}),
+  }));
+  ctx.pending.add(user);
+}
+
+/** Members of one space team: invite or add; remove those no longer in the Backstage group. */
+async function syncTeamMembers(ctx: SyncCtx, space: Space, role: TeamRole, team: string, teamId: unknown) {
+  const want = new Set(space.members[role]);
+  const current = new Set<string>(teamId
+    ? lowerLogins((await gh(ctx.token, 'GET', `/orgs/${OWNER}/teams/${team}/members?per_page=100`)).json)
+    : []);
+  for (const user of [...want].filter(u => !current.has(u))) await addTeamMember(ctx, user, team, teamId);
+  for (const user of [...current].filter(u => !want.has(u))) {
+    await ctx.act(`remove ${user} from team ${team} (no longer ${role} of ${space.name} in Backstage)`,
+      () => gh(ctx.token, 'DELETE', `/orgs/${OWNER}/teams/${team}/memberships/${user}`));
+  }
+}
+
+/** The main-branch ruleset of one repo (created, or updated when its pull-request rules drifted).
+ *  false = the rulesets could not be read (the repo is skipped, CODEOWNERS included). */
+async function syncRuleset(ctx: SyncCtx, repo: string): Promise<boolean> {
+  const list = await gh(ctx.token, 'GET', `/repos/${OWNER}/${repo}/rulesets`);
+  if (!list.ok) { ctx.report.warnings.push(`${repo}: cannot read rulesets (HTTP ${list.status})`); return false; }
+  const existing = ((list.json ?? []) as any[]).find(r => r.name === RULESET);
+  const want = rulesetBody(ctx.appId);
+  if (!existing) {
+    await ctx.act(`protect main of ${repo} (PR + 1 approval, code owners, no force-push, no deletion)`,
+      () => gh(ctx.token, 'POST', `/repos/${OWNER}/${repo}/rulesets`, want));
+    return true;
+  }
+  const cur = await gh(ctx.token, 'GET', `/repos/${OWNER}/${repo}/rulesets/${existing.id}`);
+  const pr = ((cur.json?.rules ?? []) as any[]).find(r => r.type === 'pull_request')?.parameters ?? {};
+  const wantPr = (want.rules.find(r => r.type === 'pull_request') as any).parameters;
+  if (Object.keys(wantPr).some(k => pr[k] !== wantPr[k])) {
+    await ctx.act(`update main protection of ${repo} (1 approval, code owners, stale approvals dismissed)`,
+      () => gh(ctx.token, 'PUT', `/repos/${OWNER}/${repo}/rulesets/${existing.id}`, want));
+  }
+  return true;
+}
+
+/** CODEOWNERS of one repo: who must approve which paths (written by the GitHub App — it bypasses the ruleset). */
+async function syncCodeowners(ctx: SyncCtx, space: Space, repo: string) {
+  const kind = space.gitopsRepos.includes(repo) ? 'gitops' : 'ci';
+  const owners = codeowners(space.name, kind);
+  const have = await readFile(ctx.token, repo, '.github/CODEOWNERS');
+  if (have === owners) return;
+  const verb = have === undefined ? 'add' : 'update';
+  const who = kind === 'gitops' ? 'prod → managers' : 'CI + catalog → maintainers';
+  await ctx.act(`${verb} .github/CODEOWNERS in ${repo} (${who})`,
+    async () => { await commit(ctx.token, repo, 'CODEOWNERS: reviewers per path (Backstage access sync)', [{ path: '.github/CODEOWNERS', content: owners }]); return { ok: true, status: 200 }; });
+}
+
+/** One DevOps Space: its role teams (repos + members), then branch protection + CODEOWNERS on its repos. */
+async function syncSpace(ctx: SyncCtx, space: Space) {
+  for (const role of ROLES) {
+    const team = `${space.name}-${role}`;
+    const t = await ensureTeam(ctx, team, `create team ${team}`, {
+      name: team, privacy: 'closed', description: `DevOps space ${space.name} — ${role} (managed by Backstage)`,
+    });
+    const teamId = t.json?.id;
+    await syncTeamRepos(ctx, space, role, team, teamId);
+    await syncTeamMembers(ctx, space, role, team, teamId);
+  }
+  for (const repo of [...space.ciRepos, ...space.gitopsRepos]) {
+    if (await syncRuleset(ctx, repo)) await syncCodeowners(ctx, space, repo);
+  }
+}
+
+/** Owners: GitHub team platform-team (ArgoCD role:admin via Dex groups). */
+async function syncPlatformTeam(ctx: SyncCtx, platformTeam: string[]) {
+  const t = await ensureTeam(ctx, 'platform-team', 'create team platform-team (owners)',
+    { name: 'platform-team', privacy: 'secret', description: 'Platform owners (managed by Backstage)' });
+  const cur = new Set<string>(t.ok ? lowerLogins((await gh(ctx.token, 'GET', `/orgs/${OWNER}/teams/platform-team/members?per_page=100`)).json) : []);
+  for (const u of platformTeam.filter(x => !cur.has(x) && ctx.orgMembers.has(x))) {
+    await ctx.act(`add ${u} to team platform-team`, () => gh(ctx.token, 'PUT', `/orgs/${OWNER}/teams/platform-team/memberships/${u}`, { role: 'member' }));
+  }
+  if (!platformTeam.length) ctx.report.warnings.push('platform-team is empty in the catalog — nobody removed from GitHub team platform-team (check org.yaml)');
+  for (const u of ownerRemovals(cur, platformTeam)) {
+    await ctx.act(`remove ${u} from team platform-team (no longer in platform-team in Backstage)`,
+      () => gh(ctx.token, 'DELETE', `/orgs/${OWNER}/teams/platform-team/memberships/${u}`));
+  }
+}
+
+/** ArgoCD roles: gitops-backstage/platform/argocd-config/argocd-rbac-cm.yaml (synced by ArgoCD app platform-argocd-config). */
+async function syncArgoRoles(ctx: SyncCtx, spaces: Space[]) {
+  const rbacPath = 'platform/argocd-config/argocd-rbac-cm.yaml';
+  const want = argoRbacConfigMap(spaces.map(sp => sp.name));
+  const cur = await gh(ctx.token, 'GET', `/repos/${OWNER}/gitops-backstage/contents/${rbacPath}?ref=main`);
+  const have = cur.ok ? Buffer.from(cur.json.content, 'base64').toString('utf8') : undefined;
+  if (have === want) return;
+  await ctx.act(`update ArgoCD roles (${rbacPath}) for spaces ${spaces.map(sp => sp.name).join(', ')}`, () => gh(ctx.token, 'PUT', `/repos/${OWNER}/gitops-backstage/contents/${rbacPath}`, {
+    message: 'argocd: roles per DevOps Space (Backstage access sync)', content: Buffer.from(want).toString('base64'), branch: 'main', ...(cur.ok ? { sha: cur.json.sha } : {}),
+  }));
+}
+
 /**
  * only = sync just this space (teams, repo permissions, rulesets) — used right after a member change.
  * The ArgoCD role file is ALWAYS generated from all `spaces` (a subset would drop the other spaces' roles).
@@ -146,135 +306,19 @@ export async function syncGithubAccess(config: Config, spaces: Space[], dryRun: 
   const token = await githubToken(config, OWNER);
   const appId = Number(config.getConfigArray('integrations.github')[0]?.getConfigArray('apps')[0]?.getString('appId'));
   const report: AccessReport = { dryRun, actions: [], warnings: [] };
-  const act = async (what: string, fn: () => Promise<{ ok: boolean; status: number }>) => {
+  const act = async (what: string, fn: () => Promise<GhResult>) => {
     if (dryRun) { report.actions.push(`would ${what}`); return; }
     const r = await fn();
     if (r.ok) report.actions.push(what);
     else report.warnings.push(`${what} → HTTP ${r.status}`);
   };
+  const orgMembers = await orgMembersOf(token);
+  const pending = new Set(lowerLoginsOrEmpty((await gh(token, 'GET', `/orgs/${OWNER}/invitations?per_page=100`)).json));
+  const ctx: SyncCtx = { token, appId, report, act, orgMembers, pending };
 
-  const orgMembers = new Set<string>();
-  for (let page = 1; page < 20; page++) {
-    const r = await gh(token, 'GET', `/orgs/${OWNER}/members?per_page=100&page=${page}`);
-    const list = (r.json ?? []) as any[];
-    list.forEach(m => orgMembers.add(String(m.login).toLowerCase()));
-    if (list.length < 100) break;
-  }
-  const pending = new Set(((await gh(token, 'GET', `/orgs/${OWNER}/invitations?per_page=100`)).json ?? [])
-    .map((i: any) => String(i.login ?? '').toLowerCase()));
-
-  for (const space of spaces.filter(s => !only || s.name === only)) {
-    for (const role of ROLES) {
-      const team = `${space.name}-${role}`;
-      // 1. team exists
-      let t = await gh(token, 'GET', `/orgs/${OWNER}/teams/${team}`);
-      if (t.status === 404) {
-        await act(`create team ${team}`, () => gh(token, 'POST', `/orgs/${OWNER}/teams`, {
-          name: team, privacy: 'closed', description: `DevOps space ${space.name} — ${role} (managed by Backstage)`,
-        }));
-        t = await gh(token, 'GET', `/orgs/${OWNER}/teams/${team}`);
-      }
-      const teamId = t.json?.id;
-
-      // 2. repo permissions — current ones read once per team (GitHub names push "write", pull "read")
-      const teamRepos = teamId ? ((await gh(token, 'GET', `/orgs/${OWNER}/teams/${team}/repos?per_page=100`)).json ?? []) as any[] : [];
-      const repoPerms = new Map(teamRepos.map(r => [String(r.name), apiPermission(String(r.role_name ?? ''))]));
-      for (const [kind, repos] of [['ci', space.ciRepos], ['gitops', space.gitopsRepos]] as const) {
-        const perm = permissionFor(role, kind);
-        if (!perm) continue;
-        for (const repo of repos) {
-          const has = repoPerms.get(repo);
-          if (has !== perm) {
-            await act(`team ${team}: ${perm} on ${repo}${when(has, ' (was ', has, ')')}`,
-              () => gh(token, 'PUT', `/orgs/${OWNER}/teams/${team}/repos/${OWNER}/${repo}`, { permission: perm }));
-          }
-        }
-      }
-
-      // 3. members: invite or add; remove those no longer in the Backstage group
-      const want = new Set(space.members[role]);
-      const current = new Set<string>(teamId
-        ? ((await gh(token, 'GET', `/orgs/${OWNER}/teams/${team}/members?per_page=100`)).json ?? []).map((m: any) => String(m.login).toLowerCase())
-        : []);
-      for (const user of want) {
-        if (current.has(user)) continue;
-        if (orgMembers.has(user)) {
-          await act(`add ${user} to team ${team}`, () => gh(token, 'PUT', `/orgs/${OWNER}/teams/${team}/memberships/${user}`, { role: 'member' }));
-        } else if (pending.has(user)) {
-          report.warnings.push(`${user}: org invitation pending — accept it on github.com/orgs/${OWNER}/invitation`);
-        } else {
-          const u = await gh(token, 'GET', `/users/${user}`);
-          if (!u.ok) { report.warnings.push(`${user}: no such GitHub user`); continue; }
-          await act(`invite ${user} to ${OWNER} (team ${team})`, () => gh(token, 'POST', `/orgs/${OWNER}/invitations`, {
-            invitee_id: u.json.id, role: 'direct_member', ...(teamId ? { team_ids: [teamId] } : {}),
-          }));
-          pending.add(user);
-        }
-      }
-      for (const user of current) {
-        if (!want.has(user)) {
-          await act(`remove ${user} from team ${team} (no longer ${role} of ${space.name} in Backstage)`,
-            () => gh(token, 'DELETE', `/orgs/${OWNER}/teams/${team}/memberships/${user}`));
-        }
-      }
-    }
-
-    // 4. ruleset on every repo of the space
-    for (const repo of [...space.ciRepos, ...space.gitopsRepos]) {
-      const list = await gh(token, 'GET', `/repos/${OWNER}/${repo}/rulesets`);
-      if (!list.ok) { report.warnings.push(`${repo}: cannot read rulesets (HTTP ${list.status})`); continue; }
-      const existing = ((list.json ?? []) as any[]).find(r => r.name === RULESET);
-      const want = rulesetBody(appId);
-      if (existing) {
-        const cur = await gh(token, 'GET', `/repos/${OWNER}/${repo}/rulesets/${existing.id}`);
-        const pr = ((cur.json?.rules ?? []) as any[]).find(r => r.type === 'pull_request')?.parameters ?? {};
-        const wantPr = (want.rules.find(r => r.type === 'pull_request') as any).parameters;
-        if (Object.keys(wantPr).some(k => pr[k] !== wantPr[k])) {
-          await act(`update main protection of ${repo} (1 approval, code owners, stale approvals dismissed)`,
-            () => gh(token, 'PUT', `/repos/${OWNER}/${repo}/rulesets/${existing.id}`, want));
-        }
-      } else {
-        await act(`protect main of ${repo} (PR + 1 approval, code owners, no force-push, no deletion)`,
-          () => gh(token, 'POST', `/repos/${OWNER}/${repo}/rulesets`, want));
-      }
-      // CODEOWNERS: who must approve which paths (written by the GitHub App — it bypasses the ruleset)
-      const kind = space.gitopsRepos.includes(repo) ? 'gitops' : 'ci';
-      const owners = codeowners(space.name, kind);
-      const have = await readFile(token, repo, '.github/CODEOWNERS');
-      if (have !== owners) {
-        await act(`${have === undefined ? 'add' : 'update'} .github/CODEOWNERS in ${repo} (${kind === 'gitops' ? 'prod → managers' : 'CI + catalog → maintainers'})`,
-          async () => { await commit(token, repo, 'CODEOWNERS: reviewers per path (Backstage access sync)', [{ path: '.github/CODEOWNERS', content: owners }]); return { ok: true, status: 200 }; });
-      }
-    }
-  }
-  // owners: GitHub team platform-team (ArgoCD role:admin via Dex groups) — full runs only
-  if (platformTeam && !only) {
-    let t = await gh(token, 'GET', `/orgs/${OWNER}/teams/platform-team`);
-    if (t.status === 404) {
-      await act('create team platform-team (owners)', () => gh(token, 'POST', `/orgs/${OWNER}/teams`, { name: 'platform-team', privacy: 'secret', description: 'Platform owners (managed by Backstage)' }));
-      t = await gh(token, 'GET', `/orgs/${OWNER}/teams/platform-team`);
-    }
-    const cur = new Set<string>(t.ok ? ((await gh(token, 'GET', `/orgs/${OWNER}/teams/platform-team/members?per_page=100`)).json ?? []).map((m: any) => String(m.login).toLowerCase()) : []);
-    for (const u of platformTeam) {
-      if (!cur.has(u) && orgMembers.has(u)) await act(`add ${u} to team platform-team`, () => gh(token, 'PUT', `/orgs/${OWNER}/teams/platform-team/memberships/${u}`, { role: 'member' }));
-    }
-    if (!platformTeam.length) report.warnings.push('platform-team is empty in the catalog — nobody removed from GitHub team platform-team (check org.yaml)');
-    for (const u of ownerRemovals(cur, platformTeam)) {
-      await act(`remove ${u} from team platform-team (no longer in platform-team in Backstage)`,
-        () => gh(token, 'DELETE', `/orgs/${OWNER}/teams/platform-team/memberships/${u}`));
-    }
-  }
-
-  // ArgoCD roles: gitops-backstage/platform/argocd-config/argocd-rbac-cm.yaml (synced by ArgoCD app platform-argocd-config)
-  const rbacPath = 'platform/argocd-config/argocd-rbac-cm.yaml';
-  const want = argoRbacConfigMap(spaces.map(sp => sp.name));
-  const cur = await gh(token, 'GET', `/repos/${OWNER}/gitops-backstage/contents/${rbacPath}?ref=main`);
-  const have = cur.ok ? Buffer.from(cur.json.content, 'base64').toString('utf8') : undefined;
-  if (have !== want) {
-    await act(`update ArgoCD roles (${rbacPath}) for spaces ${spaces.map(sp => sp.name).join(', ')}`, () => gh(token, 'PUT', `/repos/${OWNER}/gitops-backstage/contents/${rbacPath}`, {
-      message: 'argocd: roles per DevOps Space (Backstage access sync)', content: Buffer.from(want).toString('base64'), branch: 'main', ...(cur.ok ? { sha: cur.json.sha } : {}),
-    }));
-  }
+  for (const space of spaces.filter(s => !only || s.name === only)) await syncSpace(ctx, space);
+  if (platformTeam && !only) await syncPlatformTeam(ctx, platformTeam); // full runs only
+  await syncArgoRoles(ctx, spaces);
   return report;
 }
 
