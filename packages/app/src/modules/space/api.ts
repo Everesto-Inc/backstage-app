@@ -1,4 +1,5 @@
 import { discoveryApiRef, fetchApiRef, useApi } from '@backstage/core-plugin-api';
+import { when } from '../specText';
 
 /**
  * ONE way to call the everesto backend (/api/everesto) — with error messages a person can act on.
@@ -13,7 +14,7 @@ export function friendlyError(status: number, serverMessage?: string): string {
     case 403: return 'You do not have the role for this action in this space.';
     case 404: return 'Not found — it may have been deleted meanwhile. Reload the page.';
     case 429: return 'Too many requests to GitHub right now — wait a minute and try again.';
-    case 502: return `Backstage could not reach GitHub, Infisical or the cluster${serverMessage ? ` (${serverMessage})` : ''} — try again in a minute.`;
+    case 502: return `Backstage could not reach GitHub, Infisical or the cluster${when(serverMessage, ' (', serverMessage, ')')} — try again in a minute.`;
     case 503:
     case 504: return 'Backstage is busy or restarting — try again in a minute.';
     default: return serverMessage ?? `Unexpected error (HTTP ${status}) — try again; if it repeats, tell the platform team.`;

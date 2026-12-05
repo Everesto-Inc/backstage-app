@@ -402,7 +402,7 @@ export const everestoInsightsPlugin = createBackendPlugin({
             if (hit && Date.now() - hit.at < 2 * 60_000) { res.json(hit.data); return; }
             const token = await githubToken(config, OWNER);
             const search = async (q: string) => {
-              const r = await gh(token, 'GET', `/search/issues?q=${encodeURIComponent(`is:pr is:open org:${OWNER} ${q}`)}&sort=updated&per_page=20`);
+              const r = await gh(token, 'GET', `/search/issues?q=${encodeURIComponent(['is:pr is:open org:', OWNER, ' ', q].join(''))}&sort=updated&per_page=20`);
               if (!r.ok) throw err(r.status === 403 || r.status === 429 ? 429 : 502, 'GitHub search is busy — try again in a minute');
               return ((r.json?.items ?? []) as any[]).map(i => ({
                 repo: specText(i.repository_url).split('/').pop(), number: i.number, title: i.title, url: i.html_url,
@@ -565,7 +565,7 @@ export const everestoInsightsPlugin = createBackendPlugin({
             fn: async () => {
               const out = await runAccessSync(false);
               remember('automatic', out);
-              if (out.actions.length || out.warnings.length) logger.info(`access sync: ${[...out.actions, ...out.warnings.map(w => `WARN ${w}`)].join(' | ')}`);
+              if (out.actions.length || out.warnings.length) logger.info(`access sync: ${[...out.actions, ...out.warnings.map(w => ['WARN', w].join(' '))].join(' | ')}`);
             },
           });
         }

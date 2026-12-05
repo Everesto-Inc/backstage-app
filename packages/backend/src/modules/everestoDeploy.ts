@@ -20,7 +20,7 @@
  * Split: everestoManifests (pure YAML) · everestoInfisical · everestoRunbook · everestoTenants · this file = the flows.
  */
 import { DeploymentInput, NS_KEY, Env, NAME, appProject, application, deployment, devHost, externalSecret, header, ingress, kustomization, ns, secretStore, service } from './everestoManifests';
-import { err } from './everestoCommon';
+import { err, when } from './everestoCommon';
 import { findInfisicalProject, infisical, infisicalDelete, infisicalProject, infisicalSetup } from './everestoInfisical';
 import { applySecretsCmd, mkdocs, runbook } from './everestoRunbook';
 import { PLATFORM_FILES, PLATFORM_REPO, nsKeyFree, nsKeyOf, sizeOf, platformStore, rotateEsoLogin, tenantYaml, writeTenant } from './everestoTenants';
@@ -120,7 +120,7 @@ export async function createDeployment(config: Config, repo: string, d: Deployme
     { path: 'apps/dev/service.yaml', content: service(repo, d.port) },
     { path: 'apps/dev/externalsecret.yaml', content: externalSecret(repo, project, 'dev') },
     { path: 'argocd/argocd.yaml', content: `${header('argocd.yaml', gitops)}${appProject(project, [ns(nsKey, 'dev'), ns(nsKey, 'prod')])}---\n${application(repo, project, 'dev', nsKey)}` },
-    { path: 'argocd/secret-stores.yaml', content: `${header('secret-stores.yaml', gitops, `# needs secret infisical-${repo}-auth in namespace external-secrets\n`)}${secretStore(repo, project, 'dev', inf.projectSlug, inf.url, nsKey)}` },
+    { path: 'argocd/secret-stores.yaml', content: `${header('secret-stores.yaml', gitops, ['# needs secret infisical-', repo, '-auth in namespace external-secrets\n'].join(''))}${secretStore(repo, project, 'dev', inf.projectSlug, inf.url, nsKey)}` },
     { path: 'deployment.json', content: `${JSON.stringify({ nsKey, port: d.port, memoryMi: d.memoryMi, replicas: d.replicas, healthPath: d.healthPath, publicUrl: d.publicUrl !== false, redis: !!d.redis, config: d.config, secrets: d.secrets.map(s => s.name) }, null, 2)}\n` },
     { path: 'docs/index.md', content: runbook(repo, project, false, nsKey) },
     // Grafana dashboard as code: the access sync imports it into org <space> (edit it here, not in Grafana)
@@ -130,12 +130,12 @@ export async function createDeployment(config: Config, repo: string, d: Deployme
     { path: 'mkdocs.yml', content: mkdocs(repo) },
     { path: 'README.md', content: `# ${gitops}\n\nRunbook: docs/index.md (Tech Docs tab in Backstage).\n\nCD of [${repo}](https://github.com/${OWNER}/${repo}) (project **${project}**), managed by Backstage.\n\n- **dev** (\`apps/dev\`, ns \`${ns(project, 'dev')}\`): Backstage "Deploy" sets the image tag → Sync in ArgoCD.\n- **prod** (\`apps/prod\`, ns \`${ns(project, 'prod')}\`): created by the first "Promote to prod" (PR) → Sync in ArgoCD.\n- Secrets: Infisical project \`${inf.project}\` (dev / prod), via ESO. Never in this repo.\n` },
   ]);
-  done.push(`repo ${OWNER}/${gitops} (apps/dev, image ${last.tag})${d.publicUrl === false ? '' : ` — URL https://${devHost(repo)} after Sync`}`);
+  done.push(`repo ${OWNER}/${gitops} (apps/dev, image ${last.tag})${when(d.publicUrl !== false, ' — URL https://', devHost(repo), ' after Sync')}`);
 
   // 3. catalog: Resource <repo>-gitops next to the CI component
   await commit(token, repo, `cd: ${gitops} (Backstage, by ${who})`, [{
     path: 'catalog-info.yaml',
-    content: `${info.trimEnd()}\n---\napiVersion: backstage.io/v1alpha1\nkind: Resource\nmetadata:\n  name: ${gitops}\n  description: CD of ${repo} — ArgoCD dev-${repo} (manual sync), prod via Promote\n  annotations:\n    github.com/project-slug: ${OWNER}/${gitops}\n    argocd/app-name: dev-${repo}\n    everesto.live/namespace: ${nsKey}\n${d.publicUrl === false ? '' : `    everesto.live/url-dev: https://${devHost(repo)}\n`}${redis ? `    everesto.live/redis: ${redis.user}\n` : ''}    backstage.io/techdocs-ref: url:https://github.com/${OWNER}/${gitops}/tree/main\nspec:\n  type: gitops\n  owner: ${project}\n  system: ${project}\n  dependsOn: [component:default/${repo}]\n`,
+    content: `${info.trimEnd()}\n---\napiVersion: backstage.io/v1alpha1\nkind: Resource\nmetadata:\n  name: ${gitops}\n  description: CD of ${repo} — ArgoCD dev-${repo} (manual sync), prod via Promote\n  annotations:\n    github.com/project-slug: ${OWNER}/${gitops}\n    argocd/app-name: dev-${repo}\n    everesto.live/namespace: ${nsKey}\n${when(d.publicUrl !== false, '    everesto.live/url-dev: https://', devHost(repo), '\n')}${when(redis, '    everesto.live/redis: ', redis?.user, '\n')}    backstage.io/techdocs-ref: url:https://github.com/${OWNER}/${gitops}/tree/main\nspec:\n  type: gitops\n  owner: ${project}\n  system: ${project}\n  dependsOn: [component:default/${repo}]\n`,
   }]);
   done.push('catalog entry (CD card on the Pipelines page)');
   if (d.grafana !== false) done.push(`Grafana dashboard ${gitops}/grafana/dashboard.json — imported into Grafana org ${project} by the next access sync (≤ 30 min)`);
@@ -248,7 +248,7 @@ export async function promote(config: Config, repo: string, refs: string[], who:
   await commit(token, gitops, `prod: image → ${devTag} (promoted by ${who})`, files, branch);
   const pr = await gh(token, 'POST', `/repos/${OWNER}/${gitops}/pulls`, {
     title: `Promote ${repo} to prod: ${tagOf(prod) ?? '(new)'} → ${devTag}`, head: branch, base: 'main',
-    body: `Requested in Backstage by **${who}**.\n\n${commands.map(c => `**${c.title}**\n\`\`\`\n${c.cmd}\n\`\`\``).join('\n\n')}`,
+    body: `Requested in Backstage by **${who}**.\n\n${commands.map(c => ['**', c.title, '**\n```\n', c.cmd, '\n```'].join('')).join('\n\n')}`,
   });
   if (!pr.ok && pr.status !== 422) throw new Error(`GitHub: cannot open PR (${pr.status})`);
   return { url: pr.json?.html_url ?? `https://github.com/${OWNER}/${gitops}/pulls`, from: tagOf(prod), to: devTag, commands };

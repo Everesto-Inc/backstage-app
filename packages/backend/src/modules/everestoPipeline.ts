@@ -31,7 +31,7 @@ async function sonarMeasures(config: Config, key: string) {
   const baseUrl = config.getOptionalString('sonarqube.baseUrl');
   const apiKey = config.getOptionalString('sonarqube.apiKey');
   if (!baseUrl || !apiKey) return undefined;
-  const auth = `Basic ${Buffer.from(`${apiKey}:`).toString('base64')}`;
+  const auth = `Basic ${Buffer.from([apiKey, ''].join(':')).toString('base64')}`;
   const get = (path: string) => fetch(`${baseUrl}${path}`, { headers: { authorization: auth } });
   const metrics = 'alert_status,coverage,new_coverage,bugs,vulnerabilities,code_smells,security_hotspots,new_violations,ncloc,duplicated_lines_density,sqale_index';
   const res = await get(`/api/measures/component?component=${encodeURIComponent(key)}&metricKeys=${metrics}`);

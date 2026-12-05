@@ -12,6 +12,7 @@ import { useSpaceRole } from './data';
 import { useEveresto } from './api';
 import { BusyBar, BusyButton, SLOW_HINT } from './Busy';
 import { GrafanaManage } from './GrafanaTab';
+import { when } from '../specText';
 
 export type SetupStep = { n: number; env: 'once' | 'dev' | 'prod'; title: string; cmd: string; creates: string[]; explain: string };
 
@@ -193,7 +194,7 @@ export const EditDeploymentDialog = ({ repo, project, hasProd, onClose, onDelete
     } finally { setRenewing(false); }
   };
   const rows: [string, string, boolean][] = [
-    ['ArgoCD', `active — dev-${repo}${hasProd ? ` / prod-${repo}` : ''}, manual sync`, true],
+    ['ArgoCD', `active — dev-${repo}${when(hasProd, ' / prod-', repo)}, manual sync`, true],
     ['Ansible', 'not used — excluded while ArgoCD deploys this app', false],
     ['Infisical', `always on — the app's Infisical project (${project}-${repo}-gitops; older apps: ${gitops}) → Secret ${repo} in the cluster`, true],
   ];

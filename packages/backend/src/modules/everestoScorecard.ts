@@ -14,6 +14,7 @@ import { gh, githubToken } from './everestoActions';
 import { OWNER, readFile } from './everestoManage';
 import { pipelineInsights } from './everestoPipeline';
 import { secretPlaceholders } from './everestoDeploy';
+import { when } from './everestoCommon';
 
 export type Level = 'bronze' | 'silver' | 'gold';
 export type CheckState = 'pass' | 'fail' | 'na' | 'unknown';
@@ -107,7 +108,7 @@ export function scoreChecks(f: Facts): Check[] {
     freshDetail = pick([
       [devOld, `dev last deployed ${f.dev?.ageDays ?? '?'} days ago (max ${DEV_MAX_DAYS})`],
       [prodBehind, `prod is ${f.prod?.tag} — more than ${PROD_BEHIND_MAX_DAYS} days behind dev ${f.dev?.tag}`],
-    ], `dev ${f.dev?.tag ?? '?'}${f.prod?.tag ? ` · prod ${f.prod.tag}` : ''}`);
+    ], `dev ${f.dev?.tag ?? '?'}${when(f.prod?.tag, ' · prod ', f.prod?.tag)}`);
   }
 
   return [
@@ -124,12 +125,12 @@ export function scoreChecks(f: Facts): Check[] {
       f.sonar?.exists ? 'Add tests — the SonarQube tab shows uncovered code.' : 'Edit the pipeline → switch SonarQube on.'),
     c('deps', 'Dependencies maintained', 'silver', depState,
       pick([[depState === 'na', 'no CI'], [!f.dependabot, 'Dependabot off'], [stale, `${stale} Dependabot PR(s) open > ${DEP_PR_MAX_DAYS} days`]],
-        `Dependabot on${f.dependabotPrAges.length ? ` · ${f.dependabotPrAges.length} PR(s) open` : ''}`),
+        `Dependabot on${when(f.dependabotPrAges.length, ' · ', f.dependabotPrAges.length, ' PR(s) open')}`),
       f.dependabot ? 'Review and merge the open Dependabot pull requests.' : 'Edit the pipeline → switch Dependabot on.'),
     c('docs', 'Documentation', 'silver', f.docs ? 'pass' : 'fail',
       f.docs ? 'Tech Docs present' : 'no docs (mkdocs.yml)', 'Add docs/index.md and mkdocs.yml — shown in the Tech Docs tab.'),
     c('loop', 'Latest pipeline (Loop)', 'gold', loopState,
-      pick([[loopState === 'na', 'no CI'], [!f.loopUsed, 'pipeline not built on Loop']], `uses ${f.loopUsed}${f.loopLatest ? ` · latest ${f.loopLatest}` : ''}`),
+      pick([[loopState === 'na', 'no CI'], [!f.loopUsed, 'pipeline not built on Loop']], `uses ${f.loopUsed}${when(f.loopLatest, ' · latest ', f.loopLatest)}`),
       f.loopUsed ? 'Accept the Dependabot PR that updates the Loop stages (or bump the version in ci.yml).' : 'Rebuild the pipeline on Loop (Create pipeline) to get the shared, maintained stages.'),
     c('fresh', 'Fresh deployment', 'gold', freshState, freshDetail,
       'Deploy a recent build to dev, then Promote to prod.'),

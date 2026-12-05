@@ -11,7 +11,7 @@ import RemoveCircleOutline from '@material-ui/icons/RemoveCircleOutline';
 import useAsync from 'react-use/esm/useAsync';
 import { Insights, Run, StepResult, ago, fmtDuration, insightsTarget, nsOf, pipelinePath, useInsights } from './insights';
 import { Meter, STATUS, Sparkline, StatTile } from '../tools/charts';
-import { specText } from '../specText';
+import { specText, when } from '../specText';
 
 const useStyles = makeStyles(theme => ({
   metrics: {
@@ -104,7 +104,7 @@ export const RealCiMetrics = ({ entity }: { entity: Entity }) => {
             [!last, () => <Muted>no runs yet</Muted>],
             [last?.conclusion === 'success', () => <Good>Success</Good>],
             [last?.status !== 'completed', () => <Muted>running…</Muted>],
-          ], () => <Bad>{`Failed${d.failedStep ? ` · ${d.failedStep}` : ''}`}</Bad>)}
+          ], () => <Bad>{`Failed${when(d.failedStep, ' · ', d.failedStep)}`}</Bad>)}
           {d.runs && d.runs.length > 0 && <RunBars runs={d.runs} />}
           <Box mt={0.5}><RunBuild repo={insightsTarget(entity).repo} project={specText(entity.spec?.system)} /></Box>
         </Box>
@@ -258,7 +258,7 @@ export const RealCiTab = ({ entity }: { entity: Entity }) => {
       <Grid item xs={12} md={4}><StatTile label={`Success rate · last ${runs.length} runs`} value={runs.length ? `${Math.round((ok / runs.length) * 100)} %` : '—'} /></Grid>
       <Grid item xs={12} md={4}><StatTile label="Median duration" value={fmtDuration(median)} /></Grid>
       <Grid item xs={12} md={4}>
-        <StatTile label="Last main run" value={choose([[!last, () => '—'], [last?.conclusion === 'success', () => <Good>Success</Good>]], () => <Bad>Failed</Bad>)} delta={last ? `#${last.number} · ${ago(last.createdAt)}${d.failedStep ? ` · failed at: ${d.failedStep}` : ''}` : undefined} />
+        <StatTile label="Last main run" value={choose([[!last, () => '—'], [last?.conclusion === 'success', () => <Good>Success</Good>]], () => <Bad>Failed</Bad>)} delta={last ? `#${last.number} · ${ago(last.createdAt)}${when(d.failedStep, ' · failed at: ', d.failedStep)}` : undefined} />
       </Grid>
       <Grid item xs={12}>
         <Box p={2} borderRadius={12} style={{ border: '1px solid rgba(128,128,128,0.25)' }}>

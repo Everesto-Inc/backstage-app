@@ -4,7 +4,7 @@
  * Edits go through the yaml Document API on ONLY the document that changes; every other document of a
  * multi-document file is returned byte-for-byte (comments, order, formatting of hand-edited files survive).
  */
-import { err } from './everestoCommon';
+import { err, when } from './everestoCommon';
 import { Document, isMap, isSeq, parseAllDocuments, parseDocument } from 'yaml';
 
 type Obj = Record<string, any>;
@@ -67,7 +67,7 @@ export function setAnnotation(text: string, kind: string, name: string | undefin
     if (value === undefined) d.deleteIn(['metadata', 'annotations', key]);
     else d.setIn(['metadata', 'annotations', key], value);
   });
-  if (out === undefined) throw err(409, `catalog-info.yaml has no ${kind}${name ? ` ${name}` : ''}`);
+  if (out === undefined) throw err(409, `catalog-info.yaml has no ${kind}${when(name, ' ', name)}`);
   return out;
 }
 

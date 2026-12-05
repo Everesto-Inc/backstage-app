@@ -37,6 +37,13 @@ export const probes = (d: DeploymentInput) => (d.healthPath
           livenessProbe: { httpGet: { path: ${d.healthPath}, port: ${d.port} }, initialDelaySeconds: 20, periodSeconds: 20, failureThreshold: 3 }`
   : `          readinessProbe: { tcpSocket: { port: ${d.port} }, periodSeconds: 10 }`);
 
+/** Pure: the container's plain `env:` block (config, not secret) — empty without config. */
+const envBlock = (d: DeploymentInput) => {
+  if (!d.config.length) return '';
+  const items = d.config.map(c => `            - { name: ${c.name}, value: ${JSON.stringify(c.value)} }`);
+  return `\n          env:   # config (not secret)\n${items.join('\n')}`;
+};
+
 export const deployment = (repo: string, image: string, project: string, env: Env, d: DeploymentInput) => `apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -54,9 +61,7 @@ spec:
       containers:
         - name: app
           image: ${image}
-          ports: [{ containerPort: ${d.port} }]${d.config.length ? `
-          env:   # config (not secret)
-${d.config.map(c => `            - { name: ${c.name}, value: ${JSON.stringify(c.value)} }`).join('\n')}` : ''}
+          ports: [{ containerPort: ${d.port} }]${envBlock(d)}
           envFrom:
             - secretRef: { name: ${repo} }   # secrets: Infisical ${repo}-gitops / ${env} (via ESO)
           resources:

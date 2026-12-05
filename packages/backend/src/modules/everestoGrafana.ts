@@ -23,6 +23,7 @@ import { gh } from './everestoActions';
 import { OWNER, readFile } from './everestoManage';
 import { PLATFORM_REPO } from './everestoTenants';
 import { appNamespaces } from './everestoYaml';
+import { when } from './everestoCommon';
 
 // Container-to-container on the tools VM's compose network (Ansible 04), never leaves the VM: no TLS there.
 export const PROXY_URL = 'http://prom-label-proxy:8080'; // NOSONAR typescript:S5332 — internal compose network
@@ -151,7 +152,7 @@ export function grafanaApi(config: Config) {
   const user = config.getOptionalString('grafana.username');
   const password = config.getOptionalString('grafana.password');
   if (!baseUrl || !user || !password) throw new Error('grafana.baseUrl / username / password not configured');
-  const auth = `Basic ${Buffer.from(`${user}:${password}`).toString('base64')}`;
+  const auth = `Basic ${Buffer.from([user, password].join(':')).toString('base64')}`;
   const call = async (method: string, path: string, body?: unknown, orgId?: number) => {
     const res = await fetch(`${baseUrl}${path}`, {
       method,
@@ -206,7 +207,7 @@ export async function syncGrafana(config: Config, token: string, spaces: Space[]
     out.actions.push(`Grafana: ${what}`);
     if (dryRun) return undefined;
     const r = await fn();
-    if (!r.ok) out.warnings.push(`Grafana: ${what} failed (HTTP ${r.status}${r.json?.message ? `: ${r.json.message}` : ''})`);
+    if (!r.ok) out.warnings.push(`Grafana: ${what} failed (HTTP ${r.status}${when(r.json?.message, ': ', r.json?.message)})`);
     return r;
   };
 

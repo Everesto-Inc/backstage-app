@@ -69,7 +69,7 @@ export async function addMember(config: Config, space: string, roles: SpaceRole[
   for (const r of added) next = setGroupMembers(next, `${space}-${r}`, m => [...m, name]);
   if (added.length) files.push({ path: spaceFile, content: next });
   if (!files.length) return { done: [`${name} already has ${roles.join(', ')} in ${space}`], warn: [] };
-  await commit(token, CATALOG, `members: ${name} → ${added.map(r => `${space}-${r}`).join(', ')} (Backstage, by ${who})`, files);
+  await commit(token, CATALOG, `members: ${name} → ${added.map(r => [space, r].join('-')).join(', ')} (Backstage, by ${who})`, files);
   if (added.length) done.push(`${name} added as ${added.join(' + ')} of ${space}`);
   const warn: string[] = already.length ? [`already ${already.join(', ')} — unchanged`] : [];
 

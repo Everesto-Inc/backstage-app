@@ -53,7 +53,7 @@ export const summarize = (e?: EnvStatus) => {
   }
   return next.state === 'fail'
     ? { state: 'fail' as StepState, text: `Needs you: ${next.title} — ${next.fix?.text ?? next.detail}` }
-    : { state: 'wait' as StepState, text: `${next.title}${next.etaSec ? ` · ${mins(next.etaSec)}` : ''}${next.fix?.action === 'argocd-sync' ? ' — click Sync in ArgoCD' : ''}` };
+    : { state: 'wait' as StepState, text: `${next.title}${next.etaSec ? [' · ', mins(next.etaSec)].join('') : ''}${next.fix?.action === 'argocd-sync' ? ' — click Sync in ArgoCD' : ''}` };
 };
 
 export const StatusLine = ({ env }: { env?: EnvStatus }) => {
@@ -86,7 +86,7 @@ export const StatusChainOf = ({ repo, project }: { repo: string; project: string
       status.retry();
     } catch (e: any) { toastApi.post({ title: `Renew cluster access failed: ${e.message}`, status: 'danger' }); } finally { setBusy(false); }
   };
-  const secretsHref = `${entityRoute({ namespace: 'default', kind: 'resource', name: `${repo}-gitops` })}/secrets`;
+  const secretsHref = `${entityRoute({ namespace: 'default', kind: 'resource', name: [repo, 'gitops'].join('-') })}/secrets`;
 
   const fixOf = (s: Step) => {
     if (!s.fix) return null;

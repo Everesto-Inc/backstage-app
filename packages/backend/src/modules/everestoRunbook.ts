@@ -1,6 +1,7 @@
 /** Setup commands + the TechDocs runbook of <repo>-gitops — never secret values. */
 import { Env, ns } from './everestoManifests';
 import { OWNER } from './everestoManage';
+import { when } from './everestoCommon';
 // ---------- runbook (TechDocs page of <repo>-gitops + "Setup commands" in Backstage) — NO secret values ----------
 
 export type SetupStep = {
@@ -85,7 +86,7 @@ ${x.cmd}
 \`\`\`
 
 ${x.explain}
-${x.creates.length ? `\n**Creates:**\n\n${x.creates.map(c => `- ${c}`).join('\n')}\n` : ''}`).join('\n');
+${when(x.creates.length, '\n**Creates:**\n\n', x.creates.map(c => ['- ', c].join('')).join('\n'), '\n')}`).join('\n');
   return `# ${gitops}
 
 Deployment (CD) of [${repo}](https://github.com/${OWNER}/${repo}), DevOps space **${project}**, managed by Backstage.

@@ -84,7 +84,7 @@ export function sonarApi(config: Config) {
   const baseUrl = config.getOptionalString('sonarqube.baseUrl');
   const apiKey = config.getOptionalString('sonarqube.apiKey');
   if (!baseUrl || !apiKey) throw new Error('sonarqube.baseUrl / sonarqube.apiKey not configured');
-  const auth = `Basic ${Buffer.from(`${apiKey}:`).toString('base64')}`;
+  const auth = `Basic ${Buffer.from([apiKey, ''].join(':')).toString('base64')}`;
   const post = async (path: string, params: Record<string, string>) => {
     const res = await fetch(`${baseUrl}${path}`, {
       method: 'POST',

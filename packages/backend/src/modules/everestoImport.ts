@@ -16,7 +16,7 @@
  *   7. public repo → secret scanning + push protection
  * The caller (everestoInsights) then runs the access sync for the space: teams, repo permissions, main ruleset.
  */
-import { err } from './everestoCommon';
+import { err, when } from './everestoCommon';
 import { Config } from '@backstage/config';
 import { gh, githubToken, sonarProvision } from './everestoActions';
 import { OWNER, PROTECTED_SYSTEMS, allowed, commit, readFile } from './everestoManage';
@@ -127,7 +127,7 @@ Opened by Backstage **Import repository**. Nothing changes until this is merged.
 **Files**
 - \`.github/workflows/ci.yml\` — one Loop call with the switches above (Backstage → Edit pipeline flips them later)
 - \`catalog-info.yaml\` — ${hadCatalog ? 'replaced (old version stays in git history)' : 'added'}
-${sw.sonarqube ? '- `sonar-project.properties` — SonarQube project key\n' : ''}${sw.dependabot ? '- `.github/dependabot.yml` — upgrade PRs\n' : ''}${removed.length ? `- **removed** old workflows: ${removed.map(f => `\`${f}\``).join(', ')} (replaced by Loop — re-add own jobs to ci.yml with \`needs: loop\`)\n` : ''}
+${sw.sonarqube ? '- `sonar-project.properties` — SonarQube project key\n' : ''}${sw.dependabot ? '- `.github/dependabot.yml` — upgrade PRs\n' : ''}${when(removed.length, '- **removed** old workflows: ', removed.map(f => ['`', f, '`'].join('')).join(', '), ' (replaced by Loop — re-add own jobs to ci.yml with `needs: loop`)\n')}
 After merge: the app appears in ${space} in Backstage, CI publishes the image, then **Create deployment**.
 `;
 
@@ -187,7 +187,7 @@ export async function importRepo(config: Config, space: string, input: ImportInp
   }
   if (input.dependabot) files.push({ path: '.github/dependabot.yml', content: dependabotYml(input.stack, { npm: hasNpm }) });
   await commit(token, repo, `onboard ${repo} to space ${space} on Loop ${LOOP.version} (Backstage, by ${who})`, files, IMPORT_BRANCH);
-  done.push(`branch ${IMPORT_BRANCH}: ci.yml (Loop ${LOOP.version}), catalog-info.yaml${removed.length ? `, removed ${removed.length} old workflow(s)` : ''}`);
+  done.push(`branch ${IMPORT_BRANCH}: ci.yml (Loop ${LOOP.version}), catalog-info.yaml${when(removed.length, ', removed ', removed.length, ' old workflow(s)')}`);
 
   // 4. pull request (reuse an open one)
   let pr = await gh(token, 'POST', `/repos/${OWNER}/${repo}/pulls`, {

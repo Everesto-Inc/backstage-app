@@ -5,6 +5,7 @@ import { Box, Button, Tooltip, Typography } from '@material-ui/core';
 import useAsyncRetry from 'react-use/esm/useAsyncRetry';
 import { STATUS } from '../tools/charts';
 import { useEveresto } from './api';
+import { when } from '../specText';
 
 /**
  * Scorecards: measurable standards per application (backend everestoScorecard).
@@ -122,7 +123,7 @@ export const SpaceScorecards = () => {
                   if (!x) return <td key={id} style={cell}>{a.error ? '' : '–'}</td>;
                   return (
                     <td key={id} style={cell}>
-                      <Tooltip title={`${x.title}: ${x.detail}${x.fix ? ` → ${x.fix}` : ''}`}>
+                      <Tooltip title={`${x.title}: ${x.detail}${when(x.fix, ' → ', x.fix)}`}>
                         <span style={{ color: COLOR[x.state], fontWeight: 700, cursor: 'default', opacity: x.state === 'na' ? 0.5 : 1 }}>{ICON[x.state]}</span>
                       </Tooltip>
                     </td>

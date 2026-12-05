@@ -6,6 +6,7 @@ import useAsyncRetry from 'react-use/esm/useAsyncRetry';
 import { STATUS, StatTile } from '../tools/charts';
 import { insightsTarget, nsOf } from './insights';
 import { StatusChain } from './StatusChain';
+import { when } from '../specText';
 
 /**
  * Deployment → CD tab: live cluster view of dev + prod (ArgoCD status, deployment, pods, warnings, logs).
@@ -170,7 +171,7 @@ export const ClusterTab = ({ entity }: { entity: Entity }) => {
                     <Grid container spacing={2} style={{ marginTop: 4 }}>
                       <Grid item xs={12} md={3}>
                         <StatTile label={`ArgoCD ${env}-${repo}`} value={<span style={{ fontSize: 18, color: color(synced && healthy, argo.health === 'Degraded' || argo.lastSyncPhase === 'Failed') }}>{argo.sync ?? '?'} · {argo.health ?? '?'}</span>}
-                          delta={argo.lastSyncAt ? `last sync ${dur(Math.round((Date.now() - Date.parse(argo.lastSyncAt)) / 1000))} ago${argo.lastSyncPhase ? ` · ${argo.lastSyncPhase}` : ''}` : 'never synced'} />
+                          delta={argo.lastSyncAt ? `last sync ${dur(Math.round((Date.now() - Date.parse(argo.lastSyncAt)) / 1000))} ago${when(argo.lastSyncPhase, ' · ', argo.lastSyncPhase)}` : 'never synced'} />
                       </Grid>
                       <Grid item xs={12} md={3}>
                         <StatTile label="Replicas ready" value={dep ? <span style={{ color: color(dep.ready === dep.replicas && dep.replicas > 0, dep.ready === 0) }}>{dep.ready} / {dep.replicas}</span> : '—'}

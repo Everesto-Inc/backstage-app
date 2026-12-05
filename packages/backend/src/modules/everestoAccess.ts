@@ -14,7 +14,7 @@
  *   Bypass: the Backstage GitHub App (it commits gitops/tool changes) and org admins (break-glass).
  * Platform repos (domain platform) are never touched.
  */
-import { membersOf } from './everestoCommon';
+import { membersOf, when } from './everestoCommon';
 import { Config } from '@backstage/config';
 import { gh, githubToken } from './everestoActions';
 import { OWNER, commit, readFile } from './everestoManage';
@@ -185,7 +185,7 @@ export async function syncGithubAccess(config: Config, spaces: Space[], dryRun: 
         for (const repo of repos) {
           const has = repoPerms.get(repo);
           if (has !== perm) {
-            await act(`team ${team}: ${perm} on ${repo}${has ? ` (was ${has})` : ''}`,
+            await act(`team ${team}: ${perm} on ${repo}${when(has, ' (was ', has, ')')}`,
               () => gh(token, 'PUT', `/orgs/${OWNER}/teams/${team}/repos/${OWNER}/${repo}`, { permission: perm }));
           }
         }

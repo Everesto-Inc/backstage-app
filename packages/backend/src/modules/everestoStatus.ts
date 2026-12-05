@@ -139,7 +139,7 @@ export function explainStatus(r: Raw): Step[] {
     const running = steps.at(-1).state === 'ok';
     steps.push(up
       ? { id: 'url', title: 'Reachable', state: 'ok', detail: `https://${r.url.host} → HTTP ${r.url.status}` }
-      : { id: 'url', title: 'Reachable', state: running ? 'fail' : 'off', detail: running ? `https://${r.url.host} does not answer (${r.url.error ?? `HTTP ${r.url.status}`}).` : 'After the app runs.',
+      : { id: 'url', title: 'Reachable', state: running ? 'fail' : 'off', detail: running ? `https://${r.url.host} does not answer (${r.url.error ?? ['HTTP', r.url.status].join(' ')}).` : 'After the app runs.',
         fix: running ? { text: 'Check the port in Edit deployment = the port your app listens on.', action: 'edit-deployment' } : undefined });
   }
 
