@@ -54,94 +54,110 @@ const etaFrom = (iso: string | undefined, every: number, now: number) => {
 };
 
 /** Pure: raw cluster/git state → ordered steps. Everything after the first blocking step is 'off' (not reached yet). */
+const gitStep = (r: Raw): Step => {
+  if (r.gitConfigured) return { id: 'git', title: 'Deployment in git', state: 'ok', detail: `${r.repo}-gitops/apps/${r.env}` };
+  if (r.env === 'prod') return { id: 'git', title: 'Deployment in git', state: 'off', detail: 'No prod yet.', fix: { text: 'Promote to prod creates it (managers).', action: 'promote' } };
+  return { id: 'git', title: 'Deployment in git', state: 'fail', detail: `${r.repo}-gitops has no apps/dev.`, fix: { text: 'Delete the deployment and create it again.', action: 'edit-deployment' } };
+};
+
+const argoStep = (r: Raw, app: string): Step => (r.argo?.exists
+  ? { id: 'argo', title: 'ArgoCD app', state: 'ok', detail: app }
+  : { id: 'argo', title: 'ArgoCD app', state: 'wait', detail: `ArgoCD app ${app} is not created yet. The platform creates it automatically from git.`,
+    etaSec: ARGO_POLL, fix: { text: 'Still missing after 5 minutes? Tell the platform team (root app platform-tenants).' } });
+
+/** The app's Infisical login in the cluster. */
+const accessStep = (r: Raw, now: number): Step => {
+  if (r.access === undefined) return { id: 'access', title: 'Cluster access to secrets', state: 'unknown', detail: 'Not readable — platform must apply backstage-k8s-readonly.yaml once.' };
+  if (r.access === null) return { id: 'access', title: 'Cluster access to secrets', state: 'wait', etaSec: ARGO_POLL,
+    detail: 'The login object is not in the cluster yet — ArgoCD adds it with the app.' };
+  if (r.access.ready) return { id: 'access', title: 'Cluster access to secrets', state: 'ok', detail: `identity eso-${r.repo}` };
+  return { id: 'access', title: 'Cluster access to secrets', state: 'fail',
+    detail: 'The cluster has no working login for this app (never created, or rotated and not picked up yet).',
+    fix: { text: 'Click "Renew cluster access" — the cluster picks it up within 5 minutes, nothing to run.', action: 'renew-access' },
+    etaSec: etaFrom(r.access.refreshedAt, ESO_REFRESH, now) };
+};
+
+const storeStep = (r: Raw): Step => {
+  if (r.store === undefined) return { id: 'store', title: 'Secret source', state: 'unknown', detail: 'Not readable yet (see above).' };
+  if (r.store === null) return { id: 'store', title: 'Secret source', state: 'wait', etaSec: ARGO_POLL, detail: 'Created by ArgoCD together with the app.' };
+  if (r.store.ready) return { id: 'store', title: 'Secret source', state: 'ok', detail: `Infisical ${r.repo}-gitops · ${r.env}` };
+  const loginOk = !!r.access?.ready;
+  return { id: 'store', title: 'Secret source', state: loginOk ? 'wait' : 'fail', etaSec: ESO_REFRESH,
+    detail: loginOk ? 'Login is there — the source re-checks itself within 5 minutes.' : 'Waits for cluster access (step above).' };
+};
+
+/** Every sync is manual. */
+const syncStep = (r: Raw, app: string): Step => {
+  if (!r.argo?.exists) return { id: 'sync', title: 'Synced to the cluster', state: 'off', detail: 'After the ArgoCD app exists.' };
+  if (r.argo.lastSyncPhase === 'Failed' || r.argo.lastSyncPhase === 'Error') {
+    return { id: 'sync', title: 'Synced to the cluster', state: 'fail', detail: `Last sync failed: ${r.argo.lastSyncMessage ?? 'no message'}`,
+      fix: { text: 'Fix the cause above, then Sync again in ArgoCD.', action: 'argocd-sync', url: argoUrl(app) } };
+  }
+  if (r.argo.sync === 'Synced') return { id: 'sync', title: 'Synced to the cluster', state: 'ok', detail: `revision ${r.argo.revision ?? '?'}` };
+  return { id: 'sync', title: 'Synced to the cluster', state: 'wait', detail: 'Changes are waiting in git. Every sync is manual (on purpose).',
+    fix: { text: `Open ${app} in ArgoCD → Sync.`, action: 'argocd-sync', url: argoUrl(app) } };
+};
+
+const secretsStep = (r: Raw, now: number): Step => {
+  if (r.appSecret === undefined) return { id: 'secrets', title: 'App secrets', state: 'unknown', detail: 'Not readable yet — the platform creates the namespace and its read permission with the ArgoCD app (~3 min).' };
+  if (r.appSecret === null) return { id: 'secrets', title: 'App secrets', state: 'off', detail: 'Created by the first Sync.' };
+  if (r.appSecret.ready) return { id: 'secrets', title: 'App secrets', state: 'ok', detail: 'loaded from Infisical' };
+  const blocked = !(r.access?.ready && r.store?.ready);
+  if (blocked) {
+    return { id: 'secrets', title: 'App secrets', state: 'wait', etaSec: etaFrom(r.appSecret.refreshedAt, ESO_REFRESH, now),
+      detail: 'Waits for cluster access + secret source (above), then loads by itself.', fix: undefined };
+  }
+  return { id: 'secrets', title: 'App secrets', state: 'fail', etaSec: etaFrom(r.appSecret.refreshedAt, ESO_REFRESH, now),
+    detail: `Could not load: ${r.appSecret.message ?? r.appSecret.reason ?? 'unknown'}`,
+    fix: { text: 'Check the names in the Secrets tab (values set, not CHANGE_ME).', action: 'secrets' } };
+};
+
+/** Pods that never started: the events tell why (quota, pod security). */
+const blockedRunStep = (r: Raw, pods: unknown[], evAll: string): Step | undefined => {
+  if (r.argo?.sync !== 'Synced' || pods.length !== 0) return undefined;
+  if (/exceeded quota/i.test(evAll)) {
+    return { id: 'run', title: 'Running', state: 'fail', detail: 'No pod could start: the namespace memory budget (quota) is used up.',
+      fix: { text: 'Lower memory or replicas in Edit deployment — or ask the platform team for a bigger budget.', action: 'edit-deployment' } };
+  }
+  if (/violates PodSecurity/i.test(evAll)) {
+    return { id: 'run', title: 'Running', state: 'fail', detail: 'Blocked by pod security: privileged / hostPath / hostNetwork are not allowed on the platform.',
+      fix: { text: 'Remove those settings from the deployment.', action: 'logs' } };
+  }
+  return undefined;
+};
+
+const runStep = (r: Raw): Step => {
+  const pods = r.pods ?? [];
+  const ready = pods.filter(p => p.ready).length;
+  const evAll = (r.events ?? []).join(' ');
+  const blocked = blockedRunStep(r, pods, evAll);
+  if (blocked) return blocked;
+  if (!r.argo?.exists || r.argo.sync === undefined || pods.length === 0) {
+    const synced = r.argo?.sync === 'Synced';
+    return { id: 'run', title: 'Running', state: synced ? 'wait' : 'off', detail: synced ? 'Starting…' : 'After Sync.' };
+  }
+  if (r.replicas !== undefined && ready >= r.replicas && ready > 0) return { id: 'run', title: 'Running', state: 'ok', detail: `${ready}/${r.replicas} ready` };
+  const bad = pods.find(p => !p.ready) ?? pods[0];
+  return { id: 'run', title: 'Running', ...explainPod(bad, evAll, ready, r.replicas ?? pods.length) };
+};
+
+const urlStep = (url: NonNullable<Raw['url']>, running: boolean): Step => {
+  if (url.status !== undefined && url.status < 500) return { id: 'url', title: 'Reachable', state: 'ok', detail: `https://${url.host} → HTTP ${url.status}` };
+  if (!running) return { id: 'url', title: 'Reachable', state: 'off', detail: 'After the app runs.', fix: undefined };
+  return { id: 'url', title: 'Reachable', state: 'fail', detail: `https://${url.host} does not answer (${url.error ?? ['HTTP', url.status].join(' ')}).`,
+    fix: { text: 'Check the port in Edit deployment = the port your app listens on.', action: 'edit-deployment' } };
+};
+
 export function explainStatus(r: Raw): Step[] {
   const now = r.now ?? Date.now();
   const app = `${r.env}-${r.repo}`;
-  const steps: Step[] = [];
-
-  if (r.gitConfigured) steps.push({ id: 'git', title: 'Deployment in git', state: 'ok', detail: `${r.repo}-gitops/apps/${r.env}` });
-  else if (r.env === 'prod') steps.push({ id: 'git', title: 'Deployment in git', state: 'off', detail: 'No prod yet.', fix: { text: 'Promote to prod creates it (managers).', action: 'promote' } });
-  else steps.push({ id: 'git', title: 'Deployment in git', state: 'fail', detail: `${r.repo}-gitops has no apps/dev.`, fix: { text: 'Delete the deployment and create it again.', action: 'edit-deployment' } });
-
+  const steps: Step[] = [gitStep(r)];
   if (!r.clusterReadable) {
     steps.push({ id: 'cluster', title: 'Cluster status', state: 'unknown', detail: 'Backstage cannot read the cluster here (local dev) — available in prod.' });
     return steps;
   }
-
-  // 2 ArgoCD app
-  if (r.argo?.exists) {steps.push({ id: 'argo', title: 'ArgoCD app', state: 'ok', detail: app });} else {
-    steps.push({ id: 'argo', title: 'ArgoCD app', state: 'wait', detail: `ArgoCD app ${app} is not created yet. The platform creates it automatically from git.`,
-      etaSec: ARGO_POLL, fix: { text: 'Still missing after 5 minutes? Tell the platform team (root app platform-tenants).' } });
-  }
-
-  // 3 cluster access (the app's Infisical login)
-  if (r.access === undefined) steps.push({ id: 'access', title: 'Cluster access to secrets', state: 'unknown', detail: 'Not readable — platform must apply backstage-k8s-readonly.yaml once.' });
-  else if (r.access === null) steps.push({ id: 'access', title: 'Cluster access to secrets', state: 'wait', etaSec: ARGO_POLL,
-    detail: 'The login object is not in the cluster yet — ArgoCD adds it with the app.' });
-  else if (r.access.ready) steps.push({ id: 'access', title: 'Cluster access to secrets', state: 'ok', detail: `identity eso-${r.repo}` });
-  else steps.push({ id: 'access', title: 'Cluster access to secrets', state: 'fail',
-    detail: 'The cluster has no working login for this app (never created, or rotated and not picked up yet).',
-    fix: { text: 'Click "Renew cluster access" — the cluster picks it up within 5 minutes, nothing to run.', action: 'renew-access' },
-    etaSec: etaFrom(r.access.refreshedAt, ESO_REFRESH, now) });
-
-  // 4 secret source
-  if (r.store === undefined) steps.push({ id: 'store', title: 'Secret source', state: 'unknown', detail: 'Not readable yet (see above).' });
-  else if (r.store === null) steps.push({ id: 'store', title: 'Secret source', state: 'wait', etaSec: ARGO_POLL, detail: 'Created by ArgoCD together with the app.' });
-  else if (r.store.ready) steps.push({ id: 'store', title: 'Secret source', state: 'ok', detail: `Infisical ${r.repo}-gitops · ${r.env}` });
-  else steps.push({ id: 'store', title: 'Secret source', state: r.access?.ready ? 'wait' : 'fail', etaSec: ESO_REFRESH,
-    detail: r.access?.ready ? 'Login is there — the source re-checks itself within 5 minutes.' : 'Waits for cluster access (step above).' });
-
-  // 5 sync (manual)
-  if (r.argo?.exists) {
-    if (r.argo.lastSyncPhase === 'Failed' || r.argo.lastSyncPhase === 'Error') {
-      steps.push({ id: 'sync', title: 'Synced to the cluster', state: 'fail', detail: `Last sync failed: ${r.argo.lastSyncMessage ?? 'no message'}`,
-        fix: { text: 'Fix the cause above, then Sync again in ArgoCD.', action: 'argocd-sync', url: argoUrl(app) } });
-    } else if (r.argo.sync === 'Synced') {steps.push({ id: 'sync', title: 'Synced to the cluster', state: 'ok', detail: `revision ${r.argo.revision ?? '?'}` });} else {
-      steps.push({ id: 'sync', title: 'Synced to the cluster', state: 'wait', detail: 'Changes are waiting in git. Every sync is manual (on purpose).',
-        fix: { text: `Open ${app} in ArgoCD → Sync.`, action: 'argocd-sync', url: argoUrl(app) } });
-    }
-  } else steps.push({ id: 'sync', title: 'Synced to the cluster', state: 'off', detail: 'After the ArgoCD app exists.' });
-
-  // 6 app secrets
-  if (r.appSecret === undefined) steps.push({ id: 'secrets', title: 'App secrets', state: 'unknown', detail: 'Not readable yet — the platform creates the namespace and its read permission with the ArgoCD app (~3 min).' });
-  else if (r.appSecret === null) steps.push({ id: 'secrets', title: 'App secrets', state: 'off', detail: 'Created by the first Sync.' });
-  else if (r.appSecret.ready) steps.push({ id: 'secrets', title: 'App secrets', state: 'ok', detail: 'loaded from Infisical' });
-  else {
-    const blocked = !(r.access?.ready && r.store?.ready);
-    steps.push({ id: 'secrets', title: 'App secrets', state: blocked ? 'wait' : 'fail', etaSec: etaFrom(r.appSecret.refreshedAt, ESO_REFRESH, now),
-      detail: blocked ? 'Waits for cluster access + secret source (above), then loads by itself.' : `Could not load: ${r.appSecret.message ?? r.appSecret.reason ?? 'unknown'}`,
-      fix: blocked ? undefined : { text: 'Check the names in the Secrets tab (values set, not CHANGE_ME).', action: 'secrets' } });
-  }
-
-  // 7 running
-  const pods = r.pods ?? [];
-  const ready = pods.filter(p => p.ready).length;
-  const evAll = (r.events ?? []).join(' ');
-  if (r.argo?.sync === 'Synced' && pods.length === 0 && /exceeded quota/i.test(evAll)) {
-    steps.push({ id: 'run', title: 'Running', state: 'fail', detail: 'No pod could start: the namespace memory budget (quota) is used up.',
-      fix: { text: 'Lower memory or replicas in Edit deployment — or ask the platform team for a bigger budget.', action: 'edit-deployment' } });
-  } else if (r.argo?.sync === 'Synced' && pods.length === 0 && /violates PodSecurity/i.test(evAll)) {
-    steps.push({ id: 'run', title: 'Running', state: 'fail', detail: 'Blocked by pod security: privileged / hostPath / hostNetwork are not allowed on the platform.',
-      fix: { text: 'Remove those settings from the deployment.', action: 'logs' } });
-  } else if (!r.argo?.exists || r.argo.sync === undefined || pods.length === 0) {
-    steps.push({ id: 'run', title: 'Running', state: r.argo?.sync === 'Synced' ? 'wait' : 'off', detail: r.argo?.sync === 'Synced' ? 'Starting…' : 'After Sync.' });
-  } else if (r.replicas !== undefined && ready >= r.replicas && ready > 0) {
-    steps.push({ id: 'run', title: 'Running', state: 'ok', detail: `${ready}/${r.replicas} ready` });
-  } else {
-    const bad = pods.find(p => !p.ready) ?? pods[0];
-    const ev = (r.events ?? []).join(' ');
-    steps.push({ id: 'run', title: 'Running', ...explainPod(bad, ev, ready, r.replicas ?? pods.length) });
-  }
-
-  // 8 reachable
-  if (r.url) {
-    const up = r.url.status !== undefined && r.url.status < 500;
-    const running = steps.at(-1).state === 'ok';
-    steps.push(up
-      ? { id: 'url', title: 'Reachable', state: 'ok', detail: `https://${r.url.host} → HTTP ${r.url.status}` }
-      : { id: 'url', title: 'Reachable', state: running ? 'fail' : 'off', detail: running ? `https://${r.url.host} does not answer (${r.url.error ?? ['HTTP', r.url.status].join(' ')}).` : 'After the app runs.',
-        fix: running ? { text: 'Check the port in Edit deployment = the port your app listens on.', action: 'edit-deployment' } : undefined });
-  }
+  steps.push(argoStep(r, app), accessStep(r, now), storeStep(r), syncStep(r, app), secretsStep(r, now), runStep(r));
+  if (r.url) steps.push(urlStep(r.url, steps.at(-1)?.state === 'ok'));
 
   // after the first blocking step, later steps are "not reached yet"
   const firstBlock = steps.findIndex(s => s.state === 'fail' || s.state === 'wait');
