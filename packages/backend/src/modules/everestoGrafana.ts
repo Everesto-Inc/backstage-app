@@ -198,12 +198,101 @@ async function tenantTexts(token: string, space: string): Promise<string[]> {
   return (await Promise.all(files.map(f => readFile(token, PLATFORM_REPO, f.path)))).filter((t): t is string => !!t);
 }
 
+type Call = ReturnType<typeof grafanaApi>['call'];
+type GrafanaUser = { id: number; login: string; orgId: number };
+type SyncCtx = {
+  config: Config;
+  token: string;
+  call: Call;
+  out: Report;
+  act: (what: string, fn: () => Promise<{ ok: boolean; status: number; json?: any }>) => Promise<{ ok: boolean; status: number; json?: any } | undefined>;
+  byLogin: Map<string, GrafanaUser>;
+  homeSet: Set<string>;
+  botLogin: string;
+  owners: string[];
+};
+
+/** The space's org id — created when missing (its creator, the bot, becomes its Admin). undefined = dry run or failed. */
+async function ensureOrg(ctx: SyncCtx, space: Space): Promise<number | undefined> {
+  const orgId = await orgIdOf(ctx.config, space.name);
+  if (orgId) return orgId;
+  const r = await ctx.act(`create org ${space.name}`, () => ctx.call('POST', '/api/orgs', { name: space.name }));
+  return r?.ok ? Number(r.json?.orgId) : undefined;
+}
+
+/** The org's Prometheus datasource, limited to the space's namespaces. */
+async function syncDatasource(ctx: SyncCtx, space: Space, orgId: number) {
+  const want = datasourceBody(spaceNamespaces(await tenantTexts(ctx.token, space.name)));
+  const have = await ctx.call('GET', `/api/datasources/uid/${DS_UID}`, undefined, orgId);
+  if (!have.ok) {
+    await ctx.act(`${space.name}: add Prometheus datasource (${want.jsonData.customQueryParameters})`, () => ctx.call('POST', '/api/datasources', want, orgId));
+  } else if (have.json?.url !== want.url || have.json?.jsonData?.customQueryParameters !== want.jsonData.customQueryParameters) {
+    await ctx.act(`${space.name}: datasource namespaces → ${want.jsonData.customQueryParameters}`, () => ctx.call('PUT', `/api/datasources/uid/${DS_UID}`, { ...want, id: have.json.id }, orgId));
+  }
+}
+
+/** One member's role in the org (added, or role changed); lands them on their space instead of the empty platform org. */
+async function syncOrgMember(ctx: SyncCtx, space: Space, orgId: number, u: GrafanaUser, login: string, role: string, c?: { userId: number; role: string }) {
+  if (!c) await ctx.act(`${space.name}: add ${login} as ${role}`, () => ctx.call('POST', `/api/orgs/${orgId}/users`, { loginOrEmail: u.login, role }));
+  else if (c.role !== role) await ctx.act(`${space.name}: ${login} ${c.role} → ${role}`, () => ctx.call('PATCH', `/api/orgs/${orgId}/users/${c.userId}`, { role }));
+  if (role !== 'Admin' && u.orgId === 1 && !ctx.homeSet.has(login)) {
+    ctx.homeSet.add(login);
+    await ctx.act(`${login}: home org → ${space.name}`, () => ctx.call('POST', `/api/users/${u.id}/using/${orgId}`));
+  }
+}
+
+/** Members and roles of the org = the space's members (+ owners); others removed (never the bot). */
+async function syncOrgMembers(ctx: SyncCtx, space: Space, orgId: number) {
+  const roles = orgRoles(space, ctx.owners);
+  const mem = await ctx.call('GET', `/api/orgs/${orgId}/users`);
+  const current = new Map<string, { userId: number; role: string }>(
+    ((mem.json ?? []) as any[]).map(m => [String(m.login).toLowerCase(), { userId: m.userId, role: m.role }]));
+  const notYet: string[] = [];
+  for (const [login, role] of Object.entries(roles)) {
+    const u = ctx.byLogin.get(login);
+    if (u) await syncOrgMember(ctx, space, orgId, u, login, role, current.get(login));
+    else notYet.push(login);
+  }
+  if (notYet.length && ctx.byLogin.size > 1) ctx.out.warnings.push(`Grafana: ${notYet.join(', ')} (${space.name}) — after their first Grafana login`);
+  for (const [login, c] of current) {
+    if (login === ctx.botLogin || roles[login]) continue;
+    await ctx.act(`${space.name}: remove ${login} (no longer in the space)`, () => ctx.call('DELETE', `/api/orgs/${orgId}/users/${c.userId}`));
+  }
+}
+
+/** One dashboard file of a gitops repo → imported into the space's folder (skipped when its content tag is current). */
+async function importDashboard(ctx: SyncCtx, space: Space, orgId: number, gitops: string, path: string, text: string) {
+  let dash: any;
+  try { dash = JSON.parse(text); } catch { ctx.out.warnings.push(`Grafana: ${gitops}/${path} is not valid JSON — skipped`); return; }
+  const app = gitops.replace(/-gitops$/, '');
+  const uid = String(dash.uid || dashboardUid(app)).slice(0, 40);
+  const tag = contentTag(text);
+  const cur = await ctx.call('GET', `/api/dashboards/uid/${encodeURIComponent(uid)}`, undefined, orgId);
+  if (cur.ok && (cur.json?.dashboard?.tags ?? []).includes(tag)) return; // unchanged since last import
+  const tags = [...new Set([...(dash.tags ?? []).filter((t: string) => !t.startsWith('git-')), MANAGED_TAG, tag])];
+  await ctx.act(`${space.name}: ${cur.ok ? 'update' : 'import'} dashboard ${uid} from ${gitops}/${path}`, () => ctx.call('POST', '/api/dashboards/db', {
+    dashboard: { ...dash, id: null, uid, tags },
+    folderUid: space.name,
+    overwrite: true,
+    message: `from ${OWNER}/${gitops}/${path} (Backstage sync)`,
+  }, orgId));
+}
+
+/** The space's folder + every grafana/*.json of its gitops repos. */
+async function syncDashboards(ctx: SyncCtx, space: Space, orgId: number) {
+  const folder = await ctx.call('GET', `/api/folders/${encodeURIComponent(space.name)}`, undefined, orgId);
+  if (!folder.ok) await ctx.act(`${space.name}: create folder ${space.name}`, () => ctx.call('POST', '/api/folders', { uid: space.name, title: space.name }, orgId));
+  for (const gitops of space.gitopsRepos) {
+    for (const [path, text] of await dashboardFiles(ctx.token, gitops)) await importDashboard(ctx, space, orgId, gitops, path, text);
+  }
+}
+
 export async function syncGrafana(config: Config, token: string, spaces: Space[], dryRun: boolean, owners: string[]): Promise<Report> {
   const out: Report = { actions: [], warnings: [] };
   let api: ReturnType<typeof grafanaApi>;
   try { api = grafanaApi(config); } catch { out.warnings.push('Grafana: not configured — skipped'); return out; }
   const { call } = api;
-  const act = async (what: string, fn: () => Promise<{ ok: boolean; status: number; json?: any }>) => {
+  const act: SyncCtx['act'] = async (what, fn) => {
     out.actions.push(`Grafana: ${what}`);
     if (dryRun) return undefined;
     const r = await fn();
@@ -218,73 +307,16 @@ export async function syncGrafana(config: Config, token: string, spaces: Space[]
   // Grafana users by login (GitHub login = Grafana login for "Sign in with GitHub")
   const users = await call('GET', '/api/users?perpage=1000');
   if (!users.ok) { out.warnings.push(`Grafana: cannot list users (HTTP ${users.status}) — is the user a Grafana server admin?`); return out; }
-  const byLogin = new Map<string, { id: number; login: string; orgId: number }>(
+  const byLogin = new Map<string, GrafanaUser>(
     ((users.json ?? []) as any[]).map(u => [String(u.login).toLowerCase(), { id: u.id, login: u.login, orgId: u.orgId }]));
-  const homeSet = new Set<string>();
+  const ctx: SyncCtx = { config, token, call, out, act, byLogin, homeSet: new Set<string>(), botLogin, owners };
 
   for (const space of spaces) {
-    // 1. the org (its creator — the bot — becomes its Admin)
-    let orgId = await orgIdOf(config, space.name);
-    if (!orgId) {
-      const r = await act(`create org ${space.name}`, () => call('POST', '/api/orgs', { name: space.name }));
-      orgId = r?.ok ? Number(r.json?.orgId) : undefined;
-      if (!orgId) continue; // dry run, or failed (warned)
-    }
-
-    // 2. datasource limited to the space's namespaces
-    const want = datasourceBody(spaceNamespaces(await tenantTexts(token, space.name)));
-    const have = await call('GET', `/api/datasources/uid/${DS_UID}`, undefined, orgId);
-    if (!have.ok) {
-      await act(`${space.name}: add Prometheus datasource (${want.jsonData.customQueryParameters})`, () => call('POST', '/api/datasources', want, orgId));
-    } else if (have.json?.url !== want.url || have.json?.jsonData?.customQueryParameters !== want.jsonData.customQueryParameters) {
-      await act(`${space.name}: datasource namespaces → ${want.jsonData.customQueryParameters}`, () => call('PUT', `/api/datasources/uid/${DS_UID}`, { ...want, id: have.json.id }, orgId));
-    }
-
-    // 3. members and roles
-    const roles = orgRoles(space, owners);
-    const mem = await call('GET', `/api/orgs/${orgId}/users`);
-    const current = new Map<string, { userId: number; role: string }>(
-      ((mem.json ?? []) as any[]).map(m => [String(m.login).toLowerCase(), { userId: m.userId, role: m.role }]));
-    const notYet: string[] = [];
-    for (const [login, role] of Object.entries(roles)) {
-      const u = byLogin.get(login);
-      if (!u) { notYet.push(login); continue; }
-      const c = current.get(login);
-      if (!c) await act(`${space.name}: add ${login} as ${role}`, () => call('POST', `/api/orgs/${orgId}/users`, { loginOrEmail: u.login, role }));
-      else if (c.role !== role) await act(`${space.name}: ${login} ${c.role} → ${role}`, () => call('PATCH', `/api/orgs/${orgId}/users/${c.userId}`, { role }));
-      // land on their space, not on the empty platform org
-      if (role !== 'Admin' && u.orgId === 1 && !homeSet.has(login)) {
-        homeSet.add(login);
-        await act(`${login}: home org → ${space.name}`, () => call('POST', `/api/users/${u.id}/using/${orgId}`));
-      }
-    }
-    if (notYet.length && byLogin.size > 1) out.warnings.push(`Grafana: ${notYet.join(', ')} (${space.name}) — after their first Grafana login`);
-    for (const [login, c] of current) {
-      if (login === botLogin || roles[login]) continue;
-      await act(`${space.name}: remove ${login} (no longer in the space)`, () => call('DELETE', `/api/orgs/${orgId}/users/${c.userId}`));
-    }
-
-    // 4. folder + dashboards from git
-    const folder = await call('GET', `/api/folders/${encodeURIComponent(space.name)}`, undefined, orgId);
-    if (!folder.ok) await act(`${space.name}: create folder ${space.name}`, () => call('POST', '/api/folders', { uid: space.name, title: space.name }, orgId));
-    for (const gitops of space.gitopsRepos) {
-      for (const [path, text] of await dashboardFiles(token, gitops)) {
-        let dash: any;
-        try { dash = JSON.parse(text); } catch { out.warnings.push(`Grafana: ${gitops}/${path} is not valid JSON — skipped`); continue; }
-        const app = gitops.replace(/-gitops$/, '');
-        const uid = String(dash.uid || dashboardUid(app)).slice(0, 40);
-        const tag = contentTag(text);
-        const cur = await call('GET', `/api/dashboards/uid/${encodeURIComponent(uid)}`, undefined, orgId);
-        if (cur.ok && (cur.json?.dashboard?.tags ?? []).includes(tag)) continue; // unchanged since last import
-        const tags = [...new Set([...(dash.tags ?? []).filter((t: string) => !t.startsWith('git-')), MANAGED_TAG, tag])];
-        await act(`${space.name}: ${cur.ok ? 'update' : 'import'} dashboard ${uid} from ${gitops}/${path}`, () => call('POST', '/api/dashboards/db', {
-          dashboard: { ...dash, id: null, uid, tags },
-          folderUid: space.name,
-          overwrite: true,
-          message: `from ${OWNER}/${gitops}/${path} (Backstage sync)`,
-        }, orgId));
-      }
-    }
+    const orgId = await ensureOrg(ctx, space);
+    if (!orgId) continue; // dry run, or failed (warned)
+    await syncDatasource(ctx, space, orgId);
+    await syncOrgMembers(ctx, space, orgId);
+    await syncDashboards(ctx, space, orgId);
   }
 
   // orgs of spaces that no longer exist: reported, never deleted
