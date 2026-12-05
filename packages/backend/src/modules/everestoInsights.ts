@@ -403,6 +403,7 @@ export const everestoInsightsPlugin = createBackendPlugin({
         };
         const scoreOrError = (r: string, space: string) => scoreOf(r, space).catch(e => ({ repo: r, space, error: String(e?.message ?? e) }));
         const scoreOrUndefined = (r: string, space: string) => scoreOf(r, space).catch(() => undefined);
+        const spaceCards = (repos: string[], space: string) => Promise.all(repos.map(r => scoreOrUndefined(r, space)));
         router.get('/apps/:repo/scorecard', async (req, res) => {
           const { repo } = req.params;
           if (!validRepo(repo)) { res.status(400).json({ error: 'invalid repo name' }); return; }
@@ -439,7 +440,7 @@ export const everestoInsightsPlugin = createBackendPlugin({
             }).filter(x => x.roles.length);
             const out = await Promise.all(mine.map(async x => {
               const repos = reposOf(registry, x.space);
-              const cards = await Promise.all(repos.map(r => scoreOrUndefined(r, x.space)));
+              const cards = await spaceCards(repos, x.space);
               return { ...x, apps: repos.length, ...cardSummary(cards) };
             }));
             res.json({ owner, spaces: out });

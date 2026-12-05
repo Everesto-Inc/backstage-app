@@ -154,6 +154,13 @@ export function editCiSwitches(ciIn: string, catalogIn: string, change: ToolChan
   return { ci, catalog, done, has };
 }
 
+/** .github/dependabot.yml switched on (npm too when the repo has a package.json) or off (deleted). */
+async function dependabotFile(token: string, repo: string, stack: Stack, on: boolean): Promise<File> {
+  if (!on) return { path: '.github/dependabot.yml', content: null };
+  const npm = (await readFile(token, repo, 'package.json')) !== undefined;
+  return { path: '.github/dependabot.yml', content: dependabotYml(stack, { npm }) };
+}
+
 /** Pure: sonar-project.properties pointing at this repo's project (key replaced, or a new file). */
 const sonarProps = (props: string | undefined, repo: string) =>
   (props ? props.replace(/^sonar\.projectKey=.*$/m, `sonar.projectKey=${repo}`) : `sonar.projectKey=${repo}\n`);
@@ -194,8 +201,7 @@ export async function setTools(config: Config, repo: string, change: ToolChange,
 
   if (change.dependabot !== undefined && change.dependabot !== has.dependabot) {
     const on = change.dependabot;
-    const npm = on && (await readFile(token, repo, 'package.json')) !== undefined;
-    files.push({ path: '.github/dependabot.yml', content: on ? dependabotYml(stack as Stack, { npm }) : null });
+    files.push(await dependabotFile(token, repo, stack as Stack, on));
     catalog = setAnnotation(catalog, 'Component', undefined, ANNOTATION_KEY.dependabot, on ? 'on' : undefined);
     done.push(`${on ? 'add' : 'remove'} dependabot`);
   }

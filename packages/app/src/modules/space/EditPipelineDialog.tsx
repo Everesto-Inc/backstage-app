@@ -35,6 +35,41 @@ export const SWITCHABLE: Record<string, 'sonarqube' | 'semgrep' | 'dependabot'> 
 };
 const ALWAYS_ON = new Set(['secrets-scan', 'trivy', 'registry']);
 
+type Trivy = 'enforce' | 'report';
+type Extra = { key: 'tests' | 'trivy'; text: string };
+
+/** Platform systems (Backstage itself, Loop) are never deletable from Backstage. */
+const isPlatformSystem = (project: string, annotations?: Record<string, string>) =>
+  ['backstage', 'loop'].includes(project) || annotations?.['everesto.live/protected'] === 'true';
+
+/** Pure: Loop v1.1+ is one call with switches — tests and Trivy mode exist only there. */
+const loopSettings = (annotations: Record<string, string>): { loopVersion: string; v11: boolean; initialTests: boolean; initialTrivy: Trivy } => ({
+  loopVersion: annotations['everesto.live/loop'] ?? '',
+  v11: /^v(1\.([1-9]|\d{2,})|[2-9])/.test(annotations['everesto.live/loop'] ?? ''),
+  initialTests: annotations['everesto.live/tests'] !== 'off',
+  initialTrivy: annotations['everesto.live/trivy'] === 'report' ? 'report' : 'enforce',
+});
+
+const TRIVY_TEXT: Record<Trivy, string> = {
+  report: 'report only (findings no longer fail the build)',
+  enforce: 'enforce (vulnerabilities fail the build again)',
+};
+
+/** Pure: the v1.1 switches that changed (tests, Trivy mode), in words. */
+const extraChanges = (tests: boolean, initialTests: boolean, trivy: Trivy, initialTrivy: Trivy): Extra[] => {
+  const out: Extra[] = [];
+  if (tests !== initialTests) out.push({ key: 'tests', text: `${tests ? 'turn on' : 'turn off'} tests + coverage` });
+  if (trivy !== initialTrivy) out.push({ key: 'trivy', text: `Trivy: ${TRIVY_TEXT[trivy]}` });
+  return out;
+};
+
+/** Pure: the request body of a pipeline change — only what changed. */
+const toolsBody = (changes: { key: string; on: boolean }[], extra: Extra[], tests: boolean, trivy: Trivy) => ({
+  ...Object.fromEntries(changes.map(c => [c.key, c.on])),
+  ...(extra.some(x => x.key === 'tests') ? { tests } : {}),
+  ...(extra.some(x => x.key === 'trivy') ? { trivy } : {}),
+});
+
 export const EditPipelineDialog = ({ entity, onClose, preset, repoOnly }: { entity: Entity; onClose: () => void; preset?: { id: string; on: boolean }; repoOnly?: boolean }) => {
   const catalogApi = useApi(catalogApiRef);
   const toastApi = useApi(toastApiRef);
@@ -46,7 +81,7 @@ export const EditPipelineDialog = ({ entity, onClose, preset, repoOnly }: { enti
   const role = useSpaceRole(project); // includes entity admins
   const canEdit = role.maintainer;
   // platform systems (Backstage itself, Loop) are never deletable from Backstage
-  const isProtected = ['backstage', 'loop'].includes(project) || entity.metadata.annotations?.['everesto.live/protected'] === 'true';
+  const isProtected = isPlatformSystem(project, entity.metadata.annotations);
   const canDelete = !isProtected && role.manager; // delete application: managers (incl. entity managers) + owner
 
   // repository only (no CI): nothing to switch, just Delete
@@ -59,21 +94,14 @@ export const EditPipelineDialog = ({ entity, onClose, preset, repoOnly }: { enti
   const [result, setResult] = useState<{ done: string[]; warn?: string[] } | undefined>();
 
   // Loop v1.1+: the pipeline is one call with switches — tests and Trivy mode exist only there
-  const annotations = entity.metadata.annotations ?? {};
-  const loopVersion = annotations['everesto.live/loop'] ?? '';
-  const v11 = /^v(1\.([1-9]|\d{2,})|[2-9])/.test(loopVersion);
-  const initialTests = annotations['everesto.live/tests'] !== 'off';
-  const initialTrivy: 'enforce' | 'report' = annotations['everesto.live/trivy'] === 'report' ? 'report' : 'enforce';
+  const { loopVersion, v11, initialTests, initialTrivy } = loopSettings(entity.metadata.annotations ?? {});
   const [tests, setTests] = useState(initialTests);
-  const [trivy, setTrivy] = useState<'enforce' | 'report'>(initialTrivy);
+  const [trivy, setTrivy] = useState<Trivy>(initialTrivy);
 
   const changes = Object.entries(SWITCHABLE)
     .filter(([id]) => checked[id] !== initial[id])
     .map(([id, key]) => ({ id, key, on: checked[id] }));
-  const extra: { key: 'tests' | 'trivy'; text: string }[] = [
-    ...(v11 && tests !== initialTests ? [{ key: 'tests' as const, text: `${tests ? 'turn on' : 'turn off'} tests + coverage` }] : []),
-    ...(v11 && trivy !== initialTrivy ? [{ key: 'trivy' as const, text: `Trivy: ${trivy === 'report' ? 'report only (findings no longer fail the build)' : 'enforce (vulnerabilities fail the build again)'}` }] : []),
-  ];
+  const extra = v11 ? extraChanges(tests, initialTests, trivy, initialTrivy) : [];
   const hasChanges = changes.length + extra.length > 0;
   const removingSonar = changes.some(c => c.key === 'sonarqube' && !c.on);
 
@@ -83,11 +111,7 @@ export const EditPipelineDialog = ({ entity, onClose, preset, repoOnly }: { enti
   const save = async () => {
     setBusyAction('save');
     try {
-      const out = await call('tools', {
-        ...Object.fromEntries(changes.map(c => [c.key, c.on])),
-        ...(extra.some(x => x.key === 'tests') ? { tests } : {}),
-        ...(extra.some(x => x.key === 'trivy') ? { trivy } : {}),
-      });
+      const out = await call('tools', toolsBody(changes, extra, tests, trivy));
       await catalogApi.refreshEntity(stringifyEntityRef(entity)).catch(() => {});
       setResult(out);
       toastApi.post({ title: `Pipeline of ${repo} saved — CI runs with the new settings`, status: 'success', timeout: 5000 });
@@ -151,7 +175,7 @@ export const EditPipelineDialog = ({ entity, onClose, preset, repoOnly }: { enti
               control={<Checkbox color="primary" checked={tests} disabled={!canEdit || busy} onChange={e => setTests(e.target.checked)} />}
               label={<span><b>Tests + coverage</b>{' '}<Typography component="span" variant="caption" color="textSecondary">install, run the tests, coverage for SonarQube</Typography></span>} />
             <Typography variant="subtitle2" style={{ marginTop: 8 }}>Trivy — always scans dependencies and the image</Typography>
-            <RadioGroup row value={trivy} onChange={e => setTrivy(e.target.value as 'enforce' | 'report')}>
+            <RadioGroup row value={trivy} onChange={e => setTrivy(e.target.value as Trivy)}>
               <FormControlLabel value="enforce" disabled={!canEdit || busy} control={<Radio color="primary" />} label="Enforce — vulnerabilities fail the build" />
               <FormControlLabel value="report" disabled={!canEdit || busy} control={<Radio color="primary" />} label="Report only" />
             </RadioGroup>
