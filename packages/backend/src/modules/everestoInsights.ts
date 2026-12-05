@@ -597,8 +597,10 @@ export const everestoInsightsPlugin = createBackendPlugin({
             const mayGive = givableRoles(refs, space, specText(sys.spec?.domain));
             const refused = roles.filter(r => !mayGive.includes(r));
             if (refused.length) {
+              const verb = remove ? 'take' : 'give';
+              const needed = refused.includes('managers') ? 'the owner' : 'a manager or the owner';
               res.status(403).json({ error: mayGive.length
-                ? `you can ${remove ? 'take' : 'give'} only ${mayGive.join(', ')} in ${space} — ${refused.join(', ')} needs ${refused.includes('managers') ? 'the owner' : 'a manager or the owner'}`
+                ? `you can ${verb} only ${mayGive.join(', ')} in ${space} — ${refused.join(', ')} needs ${needed}`
                 : `only maintainers, managers or the owner can change members of ${space}` });
               return;
             }

@@ -51,6 +51,9 @@ const DocCard = ({ icon, title, text, action }: { icon: ReactNode; title: ReactN
 };
 
 /** Space → Startup Guide: a new member's first day, step by step — every link goes somewhere real. */
+
+/** Pure: open absolute links in a new tab; in-app links stay in the tab. */
+const externalLinkProps = (href: string) => (href.startsWith('http') ? { target: '_blank', rel: 'noopener' } : {});
 export const ProjectStartupGuide = () => {
   const classes = useStyles();
   const { entity } = useEntity();
@@ -76,7 +79,7 @@ export const ProjectStartupGuide = () => {
             <b>{s.t}</b>
             <Typography variant="body2" color="textSecondary" style={{ wordBreak: 'break-word' }}>{s.d}</Typography>
           </Box>
-          {s.a ? <Button size="small" variant="outlined" color="primary" href={s.a.href} {...(s.a.href.startsWith('http') ? { target: '_blank', rel: 'noopener' } : {})}>{s.a.label}</Button> : <span />}
+          {s.a ? <Button size="small" variant="outlined" color="primary" href={s.a.href} {...externalLinkProps(s.a.href)}>{s.a.label}</Button> : <span />}
         </div>
       ))}
     </Box>

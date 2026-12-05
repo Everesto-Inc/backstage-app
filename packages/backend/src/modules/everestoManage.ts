@@ -91,6 +91,12 @@ const STEP_RE = {
 const ANNOTATION_KEY = { sonarqube: 'sonarqube.org/project-key', semgrep: 'everesto.live/semgrep', dependabot: 'everesto.live/dependabot' } as const;
 const ANNOTATION_VALUE = { sonarqube: (repo: string) => repo, semgrep: () => 'on', dependabot: () => 'on' };
 
+/** Pure: the catalog annotation a CI switch writes — tests: 'off' when disabled; others: the tool's value when enabled. */
+function annotationFor(tool: 'tests' | 'semgrep' | 'sonarqube', want: boolean, repo: string): [string, string | undefined] {
+  if (tool === 'tests') return ['everesto.live/tests', want ? undefined : 'off'];
+  return [ANNOTATION_KEY[tool], want ? ANNOTATION_VALUE[tool](repo) : undefined];
+}
+
 /**
  * Pure: add/remove the Semgrep / SonarQube Loop stages in ci.yml and their annotations in catalog-info.yaml.
  * Removing then adding a stage gives back the identical file (tested in everestoManage.test.ts).
@@ -131,9 +137,7 @@ export function editCiSwitches(ciIn: string, catalogIn: string, change: ToolChan
     const want = change[tool];
     if (want === undefined || want === has[tool]) continue;
     ci = setSwitch(ci, tool, want);
-    catalog = tool === 'tests'
-      ? setAnnotation(catalog, 'Component', undefined, 'everesto.live/tests', want ? undefined : 'off') // UI shows the switch
-      : setAnnotation(catalog, 'Component', undefined, ANNOTATION_KEY[tool], want ? ANNOTATION_VALUE[tool](repo) : undefined);
+    catalog = setAnnotation(catalog, 'Component', undefined, ...annotationFor(tool, want, repo)); // UI shows the switch
     done.push(`${want ? 'add' : 'remove'} ${tool}`);
   }
   if (change.trivy && change.trivy !== has.trivy) {

@@ -25,6 +25,8 @@ const SHORT: Record<string, string> = {
   ci: 'CI', vulns: 'Findings', secrets: 'Secrets', coverage: 'Coverage', deps: 'Deps', docs: 'Docs', loop: 'Loop', fresh: 'Fresh', fourEyes: '4 eyes',
 };
 
+
+const checks = (n: number) => (n === 1 ? '1 check' : `${n} checks`);
 export const LevelBadge = ({ level }: { level: Level | null }) => (
   <span style={{
     fontSize: 12, fontWeight: 700, padding: '2px 10px', borderRadius: 999, whiteSpace: 'nowrap',
@@ -56,7 +58,7 @@ export const ScorecardCard = () => {
           <Box display="flex" alignItems="center" style={{ gap: 12 }} mb={1.5}>
             <LevelBadge level={c.level} />
             <Typography variant="body2" color="textSecondary">
-              {next ? `Next: ${LEVEL_LABEL[next].split(' ·')[0]} — ${blocking.length} check${blocking.length === 1 ? '' : 's'} to fix` : 'Top level reached'}
+              {next ? `Next: ${LEVEL_LABEL[next].split(' ·')[0]} — ${checks(blocking.length)} to fix` : 'Top level reached'}
             </Typography>
           </Box>
           {LEVELS.map(l => (

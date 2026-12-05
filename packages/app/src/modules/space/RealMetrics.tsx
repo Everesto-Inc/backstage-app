@@ -41,6 +41,20 @@ const Muted = ({ children }: { children: ReactNode }) => (
   <Typography variant="body2" color="textSecondary" component="span">{children}</Typography>
 );
 
+/** Pure: the "Last main run" tile value. */
+const lastRunValue = (last?: Run): ReactNode => {
+  if (!last) return '—';
+  return last.conclusion === 'success' ? <Good>Success</Good> : <Bad>Failed</Bad>;
+};
+
+/** Pure: the "Quality gate" tile value (0 lines of code = the gate means nothing). */
+const gateValue = (empty: boolean, gate?: string): ReactNode => {
+  if (empty) return <Muted>not meaningful</Muted>;
+  if (gate === 'OK') return <Good>Passed</Good>;
+  if (gate === 'ERROR') return <Bad>Failed</Bad>;
+  return <Muted>no gate</Muted>;
+};
+
 const Metric = ({ label, children }: { label: ReactNode; children: ReactNode }) => {
   const c = useStyles();
   return (
@@ -258,7 +272,7 @@ export const RealCiTab = ({ entity }: { entity: Entity }) => {
       <Grid item xs={12} md={4}><StatTile label={`Success rate · last ${runs.length} runs`} value={runs.length ? `${Math.round((ok / runs.length) * 100)} %` : '—'} /></Grid>
       <Grid item xs={12} md={4}><StatTile label="Median duration" value={fmtDuration(median)} /></Grid>
       <Grid item xs={12} md={4}>
-        <StatTile label="Last main run" value={choose([[!last, () => '—'], [last?.conclusion === 'success', () => <Good>Success</Good>]], () => <Bad>Failed</Bad>)} delta={last ? `#${last.number} · ${ago(last.createdAt)}${when(d.failedStep, ' · failed at: ', d.failedStep)}` : undefined} />
+        <StatTile label="Last main run" value={lastRunValue(last)} delta={last ? `#${last.number} · ${ago(last.createdAt)}${when(d.failedStep, ' · failed at: ', d.failedStep)}` : undefined} />
       </Grid>
       <Grid item xs={12}>
         <Box p={2} borderRadius={12} style={{ border: '1px solid rgba(128,128,128,0.25)' }}>
@@ -362,7 +376,7 @@ export const RealQualityTab = ({ entity }: { entity: Entity }) => {
         </Grid>
       )}
       <Grid item xs={12} md={4}>
-        <StatTile label="Quality gate" value={choose([[empty, () => <Muted>not meaningful</Muted>], [s.gate === 'OK', () => <Good>Passed</Good>], [s.gate === 'ERROR', () => <Bad>Failed</Bad>]], () => <Muted>no gate</Muted>)}
+        <StatTile label="Quality gate" value={gateValue(empty, s.gate)}
           delta={<>{s.lastAnalysis ? `analysed ${ago(s.lastAnalysis)}` : ''} · {open}</>} />
       </Grid>
       <Grid item xs={12} md={4}><StatTile label="Coverage · overall" value={pctv(s.coverage)} delta={s.newCoverage === undefined ? undefined : `new code: ${s.newCoverage.toFixed(1)} %`} /></Grid>

@@ -50,6 +50,15 @@ const td = { padding: '8px', borderTop: '1px solid rgba(128,128,128,0.15)', font
 const box = { p: 2, borderRadius: 12, style: { border: '1px solid rgba(128,128,128,0.25)' } } as const;
 const row = { display: 'flex', alignItems: 'center', gap: 12, padding: '6px 0', borderTop: '1px solid rgba(128,128,128,0.15)', fontSize: 14 } as const;
 
+/** One run as a coloured dot (a button that opens its logs when it has one). */
+const RunDot = ({ r, onClick }: { r?: Run; onClick?: () => void }) => {
+  const label = r ? `${r.name} · ${r.status} · ${secs(r.durationSec)} · ${dur(r.startAgeSec)} ago` : 'no run yet';
+  const style = { display: 'inline-block', width: 12, height: 12, borderRadius: 6, margin: '0 2px', padding: 0, border: 0, background: runColor(r) };
+  return onClick
+    ? <button type="button" title={`${label} — logs`} aria-label={`${label}, open logs`} onClick={onClick} style={{ ...style, cursor: 'pointer' }} />
+    : <span title={label} style={style} />;
+};
+
 /** CronJobs of the app (+ one-off jobs like migrations): when they run, how the last runs went, their logs. */
 const ScheduledJobs = ({ env, k8s, openLogs }: { env: string; k8s: K8s; openLogs: (env: string, pod: string) => void }) => {
   const crons = k8s?.cronJobs ?? [];
@@ -57,13 +66,6 @@ const ScheduledJobs = ({ env, k8s, openLogs }: { env: string; k8s: K8s; openLogs
   if (!crons.length && !oneOff.length) return null;
   const running = crons.reduce((n, c) => n + c.active, 0);
   const failing = crons.filter(c => c.runs[0]?.status === 'failed');
-  const Dot = ({ r, onClick }: { r?: Run; onClick?: () => void }) => {
-    const label = r ? `${r.name} · ${r.status} · ${secs(r.durationSec)} · ${dur(r.startAgeSec)} ago` : 'no run yet';
-    const style = { display: 'inline-block', width: 12, height: 12, borderRadius: 6, margin: '0 2px', padding: 0, border: 0, background: runColor(r) };
-    return onClick
-      ? <button type="button" title={`${label} — logs`} aria-label={`${label}, open logs`} onClick={onClick} style={{ ...style, cursor: 'pointer' }} />
-      : <span title={label} style={style} />;
-  };
   return (
     <>
       <Box display="flex" alignItems="baseline" style={{ marginTop: 16, gap: 12 }}>
@@ -89,13 +91,13 @@ const ScheduledJobs = ({ env, k8s, openLogs }: { env: string; k8s: K8s; openLogs
                     <td style={td} title={c.schedule}>{c.scheduleText}</td>
                     <td style={td}>
                       {last ? (
-                        <span><Dot r={last} /> <b style={{ color: runColor(last) }}>{last.status}</b>{' '}
+                        <span><RunDot r={last} /> <b style={{ color: runColor(last) }}>{last.status}</b>{' '}
                           <Typography variant="caption" color="textSecondary">{dur(last.startAgeSec)} ago · took {secs(last.durationSec)}</Typography></span>
                       ) : <Typography variant="caption" color="textSecondary">never</Typography>}
                     </td>
                     <td style={td}>{nextRun(c)}</td>
                     <td style={td}>
-                      {c.runs.map(r => <Dot key={r.name} r={r} onClick={r.pod ? () => openLogs(env, r.pod!) : undefined} />)}
+                      {c.runs.map(r => <RunDot key={r.name} r={r} onClick={r.pod ? () => openLogs(env, r.pod!) : undefined} />)}
                       {!c.runs.length && <Typography variant="caption" color="textSecondary">no runs kept</Typography>}
                     </td>
                     <td style={td}>{last?.pod && <Button size="small" variant="outlined" onClick={() => openLogs(env, last.pod!)}>Logs</Button>}</td>
@@ -111,7 +113,7 @@ const ScheduledJobs = ({ env, k8s, openLogs }: { env: string; k8s: K8s; openLogs
           <Typography variant="caption" color="textSecondary" component="div" style={{ marginTop: 10 }}>One-off jobs (e.g. database migrations on Sync)</Typography>
           {oneOff.map(j => (
             <div key={j.name} style={row}>
-              <Dot r={j} />
+              <RunDot r={j} />
               <code style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>{j.name}</code>
               <span style={{ fontWeight: 600, color: runColor(j) }}>{j.status}</span>
               <Typography variant="caption" color="textSecondary">{dur(j.startAgeSec)} ago · took {secs(j.durationSec)}</Typography>

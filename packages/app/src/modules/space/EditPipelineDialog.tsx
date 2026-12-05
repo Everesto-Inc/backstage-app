@@ -21,6 +21,13 @@ import { specText } from '../specText';
  * Edit pipeline — REAL: saves tool switches (backend POST /api/everesto/apps/:repo/tools) and
  * deletes the whole application (POST /api/everesto/apps/:repo/delete, owners only).
  */
+
+/** Pure: one pending change in words — Loop v1.1 switches, else added / removed stages. */
+const describeChange = (c: { key: string; on: boolean }, v11: boolean) => {
+  const onOff = c.on ? 'on' : 'off';
+  const addRemove = c.on ? 'add' : 'remove';
+  return v11 && c.key !== 'dependabot' ? `switch ${c.key} ${onOff}` : `${addRemove} the ${c.key} stage`;
+};
 export const SWITCHABLE: Record<string, 'sonarqube' | 'semgrep' | 'dependabot'> = {
   quality: 'sonarqube',
   semgrep: 'semgrep',
@@ -162,7 +169,7 @@ export const EditPipelineDialog = ({ entity, onClose, preset, repoOnly }: { enti
           <Box mt={2}>
             <Typography variant="body2" paragraph style={{ marginBottom: 4 }}>Saving will:</Typography>
             <Box component="ul" pl={3} m={0} style={{ lineHeight: 1.7, fontSize: 14 }}>
-              {changes.map(c => <li key={c.id}>{v11 && c.key !== 'dependabot' ? `switch ${c.key} ${c.on ? 'on' : 'off'}` : `${c.on ? 'add' : 'remove'} the ${c.key} stage`} — one commit to <code>ci.yml</code> + <code>catalog-info.yaml</code>{c.key === 'dependabot' ? ' + .github/dependabot.yml' : ''}</li>)}
+              {changes.map(c => <li key={c.id}>{describeChange(c, v11)} — one commit to <code>ci.yml</code> + <code>catalog-info.yaml</code>{c.key === 'dependabot' ? ' + .github/dependabot.yml' : ''}</li>)}
               {extra.map(x => <li key={x.key}>{x.text} — one commit to <code>ci.yml</code> + <code>catalog-info.yaml</code></li>)}
               {changes.some(c => c.key === 'sonarqube' && c.on) && <li>create the SonarQube project + token (secret SONAR_TOKEN)</li>}
               {removingSonar && <li style={{ color: STATUS.critical }}><b>DELETE SonarQube project {sonarKey ?? repo}</b> with all its history + secret SONAR_TOKEN</li>}
