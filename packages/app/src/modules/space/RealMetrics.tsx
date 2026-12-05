@@ -348,10 +348,20 @@ export const RealQualityTab = ({ entity }: { entity: Entity }) => {
     return `${m} min`;
   };
   const debt = s.debtMinutes === undefined ? '—' : debtText(s.debtMinutes);
+  // an analysis that read no source file "passes" with zeros everywhere — say so instead of showing a green gate
+  const empty = !s.lines;
   return (
     <Grid container spacing={2}>
+      {empty && (
+        <Grid item xs={12}>
+          {note('SonarQube read no source code — these numbers mean nothing yet', <>The last analysis indexed <b>0 lines of code</b>
+            (only tests, or nothing). Tell SonarQube where the code is: <code>sonar.sources</code> (and <code>sonar.tests</code>) in the
+            repository's <code>sonar-project.properties</code>, e.g. <code>sonar.sources=app</code> · <code>sonar.tests=tests</code> —
+            then the next CI run on main analyses it. {open}</>)}
+        </Grid>
+      )}
       <Grid item xs={12} md={4}>
-        <StatTile label="Quality gate" value={choose([[s.gate === 'OK', () => <Good>Passed</Good>], [s.gate === 'ERROR', () => <Bad>Failed</Bad>]], () => <Muted>no gate</Muted>)}
+        <StatTile label="Quality gate" value={choose([[empty, () => <Muted>not meaningful</Muted>], [s.gate === 'OK', () => <Good>Passed</Good>], [s.gate === 'ERROR', () => <Bad>Failed</Bad>]], () => <Muted>no gate</Muted>)}
           delta={<>{s.lastAnalysis ? `analysed ${ago(s.lastAnalysis)}` : ''} · {open}</>} />
       </Grid>
       <Grid item xs={12} md={4}><StatTile label="Coverage · overall" value={pctv(s.coverage)} delta={s.newCoverage !== undefined ? `new code: ${s.newCoverage.toFixed(1)} %` : undefined} /></Grid>
