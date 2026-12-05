@@ -3,3 +3,45 @@
 GHSA-7mx3-vvmw-hjmv
 # Same advisory under its CVE alias (Trivy reports this ID, not the GHSA):
 CVE-2026-104852
+# react-router 6.x ReDoS (fix only in 7.x; Backstage is on 6) — client-side, self-DoS only. Keep in sync with .yarnrc.yml.
+GHSA-x8j4-g9rr-8j87
+CVE-2026-139998
+# tar 7.x via node-gyp (fixes only in 8.x) — install-time build tool, never extracts untrusted archives at runtime.
+GHSA-25mm-r35j-6hgm
+CVE-2026-140252
+GHSA-mhqm-9wj8-w7r4
+CVE-2026-140244
+GHSA-jmj2-9c5q-vw73
+CVE-2026-140245
+GHSA-hqgx-p3r3-2cfg
+CVE-2026-140246
+GHSA-gvrf-jx37-rjv5
+CVE-2026-140247
+GHSA-6wwr-g865-f46r
+CVE-2026-140248
+GHSA-4pf9-5fpx-xmr6
+CVE-2026-140249
+GHSA-3wwj-8j6r-q339
+CVE-2026-140250
+GHSA-98v3-7xjr-fg83
+CVE-2026-140251
+GHSA-wpwg-r92p-fjjh
+CVE-2026-140234
+GHSA-rgjp-p5j7-w36x
+CVE-2026-140235
+GHSA-qv2w-fc3h-pm27
+CVE-2026-140236
+GHSA-mpg7-vg3p-wc3m
+CVE-2026-140238
+GHSA-ffhw-4r4q-5cwv
+CVE-2026-140239
+GHSA-7c32-79xj-j3jp
+CVE-2026-140240
+GHSA-72fp-85cc-g945
+CVE-2026-140241
+GHSA-xm6h-2993-3ch9
+CVE-2026-140230
+GHSA-9hmx-4f52-v64x
+CVE-2026-140231
+GHSA-9239-v992-p74f
+CVE-2026-140229
