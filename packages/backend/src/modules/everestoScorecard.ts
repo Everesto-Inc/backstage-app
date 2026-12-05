@@ -60,83 +60,108 @@ export const versionLess = (a: string, b: string) => {
 };
 
 /** Pure: the checks of one application. */
-export function scoreChecks(f: Facts): Check[] {
-  const ci = f.kind === 'ci';
-  const c = (id: string, title: string, level: Level, state: CheckState, detail: string, fix?: string): Check =>
-    ({ id, title, level, state, detail, fix: state === 'fail' || state === 'unknown' ? fix : undefined });
+const check = (id: string, title: string, level: Level, state: CheckState, detail: string, fix?: string): Check =>
+  ({ id, title, level, state, detail, fix: state === 'fail' || state === 'unknown' ? fix : undefined });
 
-  const failing = Object.entries(f.scanners).filter(([k, v]) => ['gitleaks', 'semgrep', 'trivyDeps', 'trivyImage'].includes(k) && v === 'failure').map(([k]) => k);
-  const scanned = Object.keys(f.scanners).some(k => ['gitleaks', 'trivyDeps', 'trivyImage'].includes(k));
-  const placeholders = (f.placeholders?.dev ?? 0) + (f.placeholders?.prod ?? 0);
-  const stale = f.dependabotPrAges.filter(d => d > DEP_PR_MAX_DAYS).length;
+/** Facts derived once for all checks. */
+type Derived = { ci: boolean; failing: string[]; scanned: boolean; placeholders: number; stale: number };
+const derive = (f: Facts): Derived => ({
+  ci: f.kind === 'ci',
+  failing: Object.entries(f.scanners).filter(([k, v]) => ['gitleaks', 'semgrep', 'trivyDeps', 'trivyImage'].includes(k) && v === 'failure').map(([k]) => k),
+  scanned: Object.keys(f.scanners).some(k => ['gitleaks', 'trivyDeps', 'trivyImage'].includes(k)),
+  placeholders: (f.placeholders?.dev ?? 0) + (f.placeholders?.prod ?? 0),
+  stale: f.dependabotPrAges.filter(d => d > DEP_PR_MAX_DAYS).length,
+});
 
-  let ciState: CheckState = 'unknown';
-  if (!ci) ciState = 'na';
-  else if (f.lastMainRun === 'success') ciState = 'pass';
-  else if (f.lastMainRun === 'failure') ciState = 'fail';
-  else if (f.lastMainRun === 'none') ciState = 'fail';
+const ciStateOf = (f: Facts, d: Derived): CheckState => {
+  if (!d.ci) return 'na';
+  return pick<CheckState>([[f.lastMainRun === 'success', 'pass'], [f.lastMainRun === 'failure' || f.lastMainRun === 'none', 'fail']], 'unknown');
+};
+const vulnStateOf = (f: Facts, d: Derived): CheckState =>
+  (d.ci ? pick<CheckState>([[!d.scanned, 'unknown'], [d.failing.length, 'fail'], [!!f.trivyReport, 'fail']], 'pass') : 'na');
+const secretsStateOf = (f: Facts, d: Derived): CheckState =>
+  (f.deployed ? pick<CheckState>([[f.placeholders === undefined, 'unknown'], [d.placeholders, 'fail']], 'pass') : 'na');
+const covStateOf = (f: Facts, d: Derived): CheckState => {
+  if (!d.ci) return 'na';
+  if (!f.sonar?.exists) return 'fail';
+  if (!f.sonar.analysed || f.sonar.coverage === undefined) return 'unknown';
+  return f.sonar.coverage >= COVERAGE_MIN ? 'pass' : 'fail';
+};
+const depStateOf = (f: Facts, d: Derived): CheckState => {
+  if (!d.ci) return 'na';
+  return !f.dependabot || d.stale ? 'fail' : 'pass';
+};
+const loopStateOf = (f: Facts, d: Derived): CheckState => {
+  if (!d.ci) return 'na';
+  if (!f.loopUsed) return 'fail';
+  if (!f.loopLatest) return 'unknown';
+  return versionLess(f.loopUsed, f.loopLatest) ? 'fail' : 'pass';
+};
+const freshOf = (f: Facts): { state: CheckState; detail: string } => {
+  if (!f.deployed) return { state: 'na', detail: 'not deployed' };
+  const devOld = (f.dev?.ageDays ?? Infinity) > DEV_MAX_DAYS;
+  const prodBehind = !!f.prod?.tag && f.prod.tag !== f.dev?.tag && (f.dev?.ageDays ?? 0) < (f.prod.ageDays ?? 0) - PROD_BEHIND_MAX_DAYS;
+  const detail = pick([
+    [devOld, `dev last deployed ${f.dev?.ageDays ?? '?'} days ago (max ${DEV_MAX_DAYS})`],
+    [prodBehind, `prod is ${f.prod?.tag} — more than ${PROD_BEHIND_MAX_DAYS} days behind dev ${f.dev?.tag}`],
+  ], `dev ${f.dev?.tag ?? '?'}${when(f.prod?.tag, ' · prod ', f.prod?.tag)}`);
+  return { state: devOld || prodBehind ? 'fail' : 'pass', detail };
+};
 
-  let vulnState: CheckState = 'na';
-  if (ci) vulnState = pick<CheckState>([[!scanned, 'unknown'], [failing.length, 'fail'], [!!f.trivyReport, 'fail']], 'pass');
-
-  let secretsState: CheckState = 'na';
-  if (f.deployed) secretsState = pick<CheckState>([[f.placeholders === undefined, 'unknown'], [placeholders, 'fail']], 'pass');
-
-  let covState: CheckState = 'na';
-  if (ci) {
-    if (!f.sonar?.exists) covState = 'fail';
-    else if (!f.sonar.analysed || f.sonar.coverage === undefined) covState = 'unknown';
-    else covState = f.sonar.coverage >= COVERAGE_MIN ? 'pass' : 'fail';
-  }
-
-  let depState: CheckState = 'na';
-  if (ci) depState = !f.dependabot || stale ? 'fail' : 'pass';
-
-  let loopState: CheckState = 'na';
-  if (ci) {
-    if (!f.loopUsed) loopState = 'fail';
-    else if (f.loopLatest) {loopState = versionLess(f.loopUsed, f.loopLatest) ? 'fail' : 'pass';}
-    else {loopState = 'unknown';}
-  }
-
-  let freshState: CheckState = 'na';
-  let freshDetail = 'not deployed';
-  if (f.deployed) {
-    const devOld = (f.dev?.ageDays ?? Infinity) > DEV_MAX_DAYS;
-    const prodBehind = !!f.prod?.tag && f.prod.tag !== f.dev?.tag && (f.dev?.ageDays ?? 0) < (f.prod.ageDays ?? 0) - PROD_BEHIND_MAX_DAYS;
-    freshState = devOld || prodBehind ? 'fail' : 'pass';
-    freshDetail = pick([
-      [devOld, `dev last deployed ${f.dev?.ageDays ?? '?'} days ago (max ${DEV_MAX_DAYS})`],
-      [prodBehind, `prod is ${f.prod?.tag} — more than ${PROD_BEHIND_MAX_DAYS} days behind dev ${f.dev?.tag}`],
-    ], `dev ${f.dev?.tag ?? '?'}${when(f.prod?.tag, ' · prod ', f.prod?.tag)}`);
-  }
-
+const bronzeChecks = (f: Facts, d: Derived): Check[] => {
+  const ciState = ciStateOf(f, d);
+  const vulnState = vulnStateOf(f, d);
+  const secretsState = secretsStateOf(f, d);
+  const ciDetail = ciState === 'na' ? 'repository without CI' : `last main run: ${f.lastMainRun ?? 'unknown'}`;
+  const vulnFix = f.trivyReport ? 'Fix the findings (Security tab), then Edit pipeline → Trivy: Enforce.' : 'Security tab shows the finding and the fix (upgrade the dependency, rebuild the image, remove the secret).';
   return [
-    c('ci', 'CI green on main', 'bronze', ciState,
-      ciState === 'na' ? 'repository without CI' : `last main run: ${f.lastMainRun ?? 'unknown'}`, 'Open the failed run (CI tab) and fix the failing step, or click Run build.'),
-    c('vulns', 'No critical findings', 'bronze', vulnState,
-      pick([[failing.length, `failing: ${failing.join(', ')}`], [!!f.trivyReport && ci, 'Trivy in REPORT mode — vulnerabilities do not fail the build'], [vulnState === 'pass', 'Gitleaks, Trivy (and Semgrep if on) passed'], [vulnState === 'na', 'no CI']], 'no scan results yet'),
-      f.trivyReport ? 'Fix the findings (Security tab), then Edit pipeline → Trivy: Enforce.' : 'Security tab shows the finding and the fix (upgrade the dependency, rebuild the image, remove the secret).'),
-    c('secrets', 'Secrets complete', 'bronze', secretsState,
-      pick([[secretsState === 'na', 'not deployed'], [placeholders, `${placeholders} secret(s) still CHANGE_ME`], [secretsState === 'pass', 'all secrets set']], 'secret list not readable'),
+    check('ci', 'CI green on main', 'bronze', ciState, ciDetail, 'Open the failed run (CI tab) and fix the failing step, or click Run build.'),
+    check('vulns', 'No critical findings', 'bronze', vulnState,
+      pick([[d.failing.length, `failing: ${d.failing.join(', ')}`], [!!f.trivyReport && d.ci, 'Trivy in REPORT mode — vulnerabilities do not fail the build'], [vulnState === 'pass', 'Gitleaks, Trivy (and Semgrep if on) passed'], [vulnState === 'na', 'no CI']], 'no scan results yet'),
+      vulnFix),
+    check('secrets', 'Secrets complete', 'bronze', secretsState,
+      pick([[secretsState === 'na', 'not deployed'], [d.placeholders, `${d.placeholders} secret(s) still CHANGE_ME`], [secretsState === 'pass', 'all secrets set']], 'secret list not readable'),
       'Deployment → Secrets tab: set the values marked CHANGE_ME.'),
-    c('coverage', `Test coverage ≥ ${COVERAGE_MIN} %`, 'silver', covState,
+  ];
+};
+
+const silverChecks = (f: Facts, d: Derived): Check[] => {
+  const covState = covStateOf(f, d);
+  const depState = depStateOf(f, d);
+  const covFix = f.sonar?.exists ? 'Add tests — the SonarQube tab shows uncovered code.' : 'Edit the pipeline → switch SonarQube on.';
+  const depFix = f.dependabot ? 'Review and merge the open Dependabot pull requests.' : 'Edit the pipeline → switch Dependabot on.';
+  const docsState: CheckState = f.docs ? 'pass' : 'fail';
+  return [
+    check('coverage', `Test coverage ≥ ${COVERAGE_MIN} %`, 'silver', covState,
       pick([[covState === 'na', 'no CI'], [!f.sonar?.exists, 'SonarQube not switched on'], [f.sonar?.coverage === undefined, 'no analysis yet']], `coverage ${f.sonar?.coverage} %`),
-      f.sonar?.exists ? 'Add tests — the SonarQube tab shows uncovered code.' : 'Edit the pipeline → switch SonarQube on.'),
-    c('deps', 'Dependencies maintained', 'silver', depState,
-      pick([[depState === 'na', 'no CI'], [!f.dependabot, 'Dependabot off'], [stale, `${stale} Dependabot PR(s) open > ${DEP_PR_MAX_DAYS} days`]],
+      covFix),
+    check('deps', 'Dependencies maintained', 'silver', depState,
+      pick([[depState === 'na', 'no CI'], [!f.dependabot, 'Dependabot off'], [d.stale, `${d.stale} Dependabot PR(s) open > ${DEP_PR_MAX_DAYS} days`]],
         `Dependabot on${when(f.dependabotPrAges.length, ' · ', f.dependabotPrAges.length, ' PR(s) open')}`),
-      f.dependabot ? 'Review and merge the open Dependabot pull requests.' : 'Edit the pipeline → switch Dependabot on.'),
-    c('docs', 'Documentation', 'silver', f.docs ? 'pass' : 'fail',
-      f.docs ? 'Tech Docs present' : 'no docs (mkdocs.yml)', 'Add docs/index.md and mkdocs.yml — shown in the Tech Docs tab.'),
-    c('loop', 'Latest pipeline (Loop)', 'gold', loopState,
+      depFix),
+    check('docs', 'Documentation', 'silver', docsState,
+      docsState === 'pass' ? 'Tech Docs present' : 'no docs (mkdocs.yml)', 'Add docs/index.md and mkdocs.yml — shown in the Tech Docs tab.'),
+  ];
+};
+
+const goldChecks = (f: Facts, d: Derived): Check[] => {
+  const loopState = loopStateOf(f, d);
+  const fresh = freshOf(f);
+  const loopFix = f.loopUsed ? 'Accept the Dependabot PR that updates the Loop stages (or bump the version in ci.yml).' : 'Rebuild the pipeline on Loop (Create pipeline) to get the shared, maintained stages.';
+  return [
+    check('loop', 'Latest pipeline (Loop)', 'gold', loopState,
       pick([[loopState === 'na', 'no CI'], [!f.loopUsed, 'pipeline not built on Loop']], `uses ${f.loopUsed}${when(f.loopLatest, ' · latest ', f.loopLatest)}`),
-      f.loopUsed ? 'Accept the Dependabot PR that updates the Loop stages (or bump the version in ci.yml).' : 'Rebuild the pipeline on Loop (Create pipeline) to get the shared, maintained stages.'),
-    c('fresh', 'Fresh deployment', 'gold', freshState, freshDetail,
+      loopFix),
+    check('fresh', 'Fresh deployment', 'gold', fresh.state, fresh.detail,
       'Deploy a recent build to dev, then Promote to prod.'),
-    c('fourEyes', 'Four eyes possible', 'gold', f.reviewers >= 2 ? 'pass' : 'fail',
+    check('fourEyes', 'Four eyes possible', 'gold', f.reviewers >= 2 ? 'pass' : 'fail',
       `${f.reviewers} person(s) in the space can review`, 'Add a second developer or maintainer in Members — main needs an approval from someone else.'),
   ];
+};
+
+export function scoreChecks(f: Facts): Check[] {
+  const d = derive(f);
+  return [...bronzeChecks(f, d), ...silverChecks(f, d), ...goldChecks(f, d)];
 }
 
 /** Pure: the highest level whose checks (and all below) pass; n/a counts as passed. */
