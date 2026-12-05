@@ -42,6 +42,7 @@ describe('app dashboard', () => {
   it('environment picker only offers the app namespaces; every panel uses it', () => {
     const v = d.templating.list[0];
     expect(v.definition).toContain('namespace=~"(dev|prod)-python"');
+    expect(v).not.toHaveProperty('regex'); // a capture group would turn dev-python into "dev"
     for (const p of d.panels) for (const t of p.targets) expect(t.expr).toContain('namespace="$namespace"');
   });
 

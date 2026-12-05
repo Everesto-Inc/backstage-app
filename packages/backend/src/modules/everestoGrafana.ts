@@ -115,7 +115,9 @@ export function appDashboard(app: string, nsKey: string) {
         name: 'namespace', label: 'Environment', type: 'query', datasource: ds,
         query: { query: `label_values(kube_namespace_status_phase{namespace=~"(dev|prod)-${nsKey}"}, namespace)`, refId: 'ns' },
         definition: `label_values(kube_namespace_status_phase{namespace=~"(dev|prod)-${nsKey}"}, namespace)`,
-        regex: `/^(dev|prod)-${nsKey.replace(/[-]/g, '\\-')}$/`, refresh: 1, sort: 1, includeAll: false, multi: false,
+        // no `regex`: the query already returns only this app's namespaces — and a regex capture group would become
+        // the VALUE ("dev" instead of "dev-agency" → every panel empty)
+        refresh: 1, sort: 1, includeAll: false, multi: false,
       }],
     },
     panels: [
