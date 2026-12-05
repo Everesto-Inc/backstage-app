@@ -198,6 +198,63 @@ export async function deploy(config: Config, repo: string, tag: string, refs: st
 
 // ---------- promote ----------
 
+/** First promote: prod created from dev — own namespace, own secrets in Infisical prod (Redis: own user + keys). */
+async function firstProdFiles(config: Config, token: string, repo: string, project: string, gitops: string, dev: string, nsKey: string) {
+  // first promote: create prod from dev (own namespace, own secrets in Infisical prod)
+  const meta = JSON.parse((await readFile(token, gitops, 'deployment.json')) ?? '{}');
+  const devDep = (await readFile(token, gitops, 'apps/dev/deployment.yaml')) ?? '';
+  const devSvc = (await readFile(token, gitops, 'apps/dev/service.yaml')) ?? '';
+  const stores = (await readFile(token, gitops, 'argocd/secret-stores.yaml')) ?? '';
+  const { slug, url } = infisicalStore(stores);
+  if (!slug || !url) throw err(409, 'argocd/secret-stores.yaml is missing — cannot create prod');
+  // Redis switch: prod gets its OWN user + keys (never the dev data)
+  const redisProd = meta.redis ? await redisProvision(config, project, repo, 'prod') : undefined;
+  await infisicalSetup(config, project, repo, 'prod', [...((meta.secrets ?? []) as string[]).map(n => ({ name: n })), ...(redisProd?.secrets ?? [])]);
+  return [
+    {
+      path: 'apps/prod/kustomization.yaml',
+      content: dev.replace(`namespace: ${ns(nsKey, 'dev')}`, `namespace: ${ns(nsKey, 'prod')}`).replace(', ingress.yaml', '') // prod URL: later
+        .split('\n').map(l => (l.includes('newTag:') ? `${l.split('#')[0].trimEnd()}   # changed by "Promote to prod" (PR) — then Sync in ArgoCD` : l)).join('\n'),
+    },
+    { path: 'apps/prod/deployment.yaml', content: devDep.replaceAll('everesto.live/env: dev', 'everesto.live/env: prod').replace(`${repo}-gitops / dev`, `${repo}-gitops / prod`) },
+    { path: 'apps/prod/service.yaml', content: devSvc },
+    { path: 'apps/prod/externalsecret.yaml', content: externalSecret(repo, project, 'prod') },
+    { path: 'argocd/argocd-prod.yaml', content: `${header('argocd-prod.yaml', gitops, '# AFTER the first promote PR is merged\n')}${secretStore(repo, project, 'prod', slug, url, nsKey)}---\n${application(repo, project, 'prod', nsKey)}` },
+    { path: 'docs/index.md', content: runbook(repo, project, true, nsKey) },
+  ];
+}
+
+/** Pure: what to do after the promote pull request (the first promote also sets the prod secrets). */
+function promoteCommands(first: boolean, repo: string, gitops: string, nsKey: string) {
+  const sync = `sudo kubectl -n argocd patch application prod-${repo} --type merge -p '{"operation":{"sync":{}}}'`;
+  const check = `sudo kubectl -n ${ns(nsKey, 'prod')} get pods,externalsecret,secret`;
+  const merge = { title: '1. Merge the pull request on GitHub (link above)', cmd: '# GitHub → Merge pull request' };
+  if (!first) {
+    return [merge, { title: `2. Sync prod-${repo} (or ArgoCD UI → Sync)`, cmd: sync }, { title: '3. Check (after ~30 s)', cmd: check }];
+  }
+  return [
+    merge,
+    { title: `2. Set the real prod secrets: Backstage → ${gitops} → Secrets → prod (they are CHANGE_ME)`, cmd: '# Backstage → Secrets tab → prod' },
+    { title: `3. ArgoCD app prod-${repo} appears by itself (~3 min after this promote) → Sync — creates Deployment, Service, ExternalSecret in ${ns(nsKey, 'prod')} (the namespace + its limits come from the platform)`, cmd: sync },
+    { title: '4. Check (after ~30 s)', cmd: check },
+  ];
+}
+
+/** First promote: the prod store + Application <repo>-prod join the tenant file (ArgoCD creates them). */
+async function addProdToTenant(token: string, project: string, repo: string, gitops: string, nsKey: string, who: string) {
+  const st = (await readFile(token, gitops, 'argocd/secret-stores.yaml')) ?? '';
+  const { slug = '', url = '' } = infisicalStore(st);
+  if (slug && url) await writeTenant(token, project, repo, tenantYaml(repo, project, ['dev', 'prod'], slug, url, nsKey, await sizeOf(token, repo)), `tenants: ${project}/${repo} prod (Backstage, by ${who})`, url);
+}
+
+/** The promote branch from CURRENT main — an old promote branch with the same name is reset (force), never reused stale. */
+async function promoteBranch(token: string, gitops: string, branch: string) {
+  const head = (await gh(token, 'GET', `/repos/${OWNER}/${gitops}/git/ref/heads/main`)).json.object.sha;
+  let br = await gh(token, 'POST', `/repos/${OWNER}/${gitops}/git/refs`, { ref: `refs/heads/${branch}`, sha: head });
+  if (br.status === 422) br = await gh(token, 'PATCH', `/repos/${OWNER}/${gitops}/git/refs/heads/${branch}`, { sha: head, force: true });
+  if (!br.ok) throw new Error(`GitHub: cannot create branch ${branch} (${br.status})`);
+}
+
 export async function promote(config: Config, repo: string, refs: string[], who: string) {
   const token = await githubToken(config, OWNER);
   const { project } = await appInfo(token, repo);
@@ -207,65 +264,14 @@ export async function promote(config: Config, repo: string, refs: string[], who:
   const nsKey = await nsKeyOf(token, repo, project);
   if (prod && tagOf(prod) === devTag) throw err(409, `prod already runs ${devTag}`);
 
-  const files: { path: string; content: string }[] = [];
-  const commands: { title: string; cmd: string }[] = [];
-  if (prod) {
-    files.push({ path: 'apps/prod/kustomization.yaml', content: setKustomizeTag(prod, devTag) });
-  } else {
-    // first promote: create prod from dev (own namespace, own secrets in Infisical prod)
-    const meta = JSON.parse((await readFile(token, gitops, 'deployment.json')) ?? '{}');
-    const devDep = (await readFile(token, gitops, 'apps/dev/deployment.yaml')) ?? '';
-    const devSvc = (await readFile(token, gitops, 'apps/dev/service.yaml')) ?? '';
-    const stores = (await readFile(token, gitops, 'argocd/secret-stores.yaml')) ?? '';
-    const { slug, url } = infisicalStore(stores);
-    if (!slug || !url) throw err(409, 'argocd/secret-stores.yaml is missing — cannot create prod');
-    // Redis switch: prod gets its OWN user + keys (never the dev data)
-    const redisProd = meta.redis ? await redisProvision(config, project, repo, 'prod') : undefined;
-    await infisicalSetup(config, project, repo, 'prod', [...((meta.secrets ?? []) as string[]).map(n => ({ name: n })), ...(redisProd?.secrets ?? [])]);
-    files.push(
-      {
-        path: 'apps/prod/kustomization.yaml',
-        content: dev.replace(`namespace: ${ns(nsKey, 'dev')}`, `namespace: ${ns(nsKey, 'prod')}`).replace(', ingress.yaml', '') // prod URL: later
-          .split('\n').map(l => (l.includes('newTag:') ? `${l.split('#')[0].trimEnd()}   # changed by "Promote to prod" (PR) — then Sync in ArgoCD` : l)).join('\n'),
-      },
-      { path: 'apps/prod/deployment.yaml', content: devDep.replaceAll('everesto.live/env: dev', 'everesto.live/env: prod').replace(`${repo}-gitops / dev`, `${repo}-gitops / prod`) },
-      { path: 'apps/prod/service.yaml', content: devSvc },
-      { path: 'apps/prod/externalsecret.yaml', content: externalSecret(repo, project, 'prod') },
-      { path: 'argocd/argocd-prod.yaml', content: `${header('argocd-prod.yaml', gitops, '# AFTER the first promote PR is merged\n')}${secretStore(repo, project, 'prod', slug, url, nsKey)}---\n${application(repo, project, 'prod', nsKey)}` },
-      { path: 'docs/index.md', content: runbook(repo, project, true, nsKey) },
-    );
-  }
-
-  const sync = `sudo kubectl -n argocd patch application prod-${repo} --type merge -p '{"operation":{"sync":{}}}'`;
-  const check = `sudo kubectl -n ${ns(nsKey, 'prod')} get pods,externalsecret,secret`;
-  if (prod) {
-    commands.push(
-      { title: '1. Merge the pull request on GitHub (link above)', cmd: '# GitHub → Merge pull request' },
-      { title: `2. Sync prod-${repo} (or ArgoCD UI → Sync)`, cmd: sync },
-      { title: '3. Check (after ~30 s)', cmd: check },
-    );
-  } else {
-    commands.push(
-      { title: '1. Merge the pull request on GitHub (link above)', cmd: '# GitHub → Merge pull request' },
-      { title: `2. Set the real prod secrets: Backstage → ${gitops} → Secrets → prod (they are CHANGE_ME)`, cmd: '# Backstage → Secrets tab → prod' },
-      { title: `3. ArgoCD app prod-${repo} appears by itself (~3 min after this promote) → Sync — creates Deployment, Service, ExternalSecret in ${ns(nsKey, 'prod')} (the namespace + its limits come from the platform)`, cmd: sync },
-      { title: '4. Check (after ~30 s)', cmd: check },
-    );
-  }
-
-  if (!prod) {
-    // first promote: the prod store + Application <repo>-prod join the tenant file (ArgoCD creates them)
-    const st = (await readFile(token, gitops, 'argocd/secret-stores.yaml')) ?? '';
-    const { slug = '', url = '' } = infisicalStore(st);
-    if (slug && url) await writeTenant(token, project, repo, tenantYaml(repo, project, ['dev', 'prod'], slug, url, nsKey, await sizeOf(token, repo)), `tenants: ${project}/${repo} prod (Backstage, by ${who})`, url);
-  }
+  const files: { path: string; content: string }[] = prod
+    ? [{ path: 'apps/prod/kustomization.yaml', content: setKustomizeTag(prod, devTag) }]
+    : await firstProdFiles(config, token, repo, project, gitops, dev, nsKey);
+  const commands = promoteCommands(!prod, repo, gitops, nsKey);
+  if (!prod) await addProdToTenant(token, project, repo, gitops, nsKey, who);
 
   const branch = `promote-${devTag}`;
-  const head = (await gh(token, 'GET', `/repos/${OWNER}/${gitops}/git/ref/heads/main`)).json.object.sha;
-  // branch from CURRENT main — an old promote branch with the same name is reset (force), never reused stale
-  let br = await gh(token, 'POST', `/repos/${OWNER}/${gitops}/git/refs`, { ref: `refs/heads/${branch}`, sha: head });
-  if (br.status === 422) br = await gh(token, 'PATCH', `/repos/${OWNER}/${gitops}/git/refs/heads/${branch}`, { sha: head, force: true });
-  if (!br.ok) throw new Error(`GitHub: cannot create branch ${branch} (${br.status})`);
+  await promoteBranch(token, gitops, branch);
   await commit(token, gitops, `prod: image → ${devTag} (promoted by ${who})`, files, branch);
   const pr = await gh(token, 'POST', `/repos/${OWNER}/${gitops}/pulls`, {
     title: `Promote ${repo} to prod: ${tagOf(prod) ?? '(new)'} → ${devTag}`, head: branch, base: 'main',
