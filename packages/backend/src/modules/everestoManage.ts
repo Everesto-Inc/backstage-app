@@ -154,6 +154,24 @@ export function editCiSwitches(ciIn: string, catalogIn: string, change: ToolChan
   return { ci, catalog, done, has };
 }
 
+/** Pure: sonar-project.properties pointing at this repo's project (key replaced, or a new file). */
+const sonarProps = (props: string | undefined, repo: string) =>
+  (props ? props.replace(/^sonar\.projectKey=.*$/m, `sonar.projectKey=${repo}`) : `sonar.projectKey=${repo}\n`);
+
+/** Pure: the switch changes applied to ci.yml + catalog — Loop v1.1 switches, or v1.0 stages (no tests / Trivy there). */
+function editPipeline(ci: string, catalog: string, change: ToolChange, repo: string, dependabotOn: boolean) {
+  if (isLoopV11(ci)) {
+    const edited = editCiSwitches(ci, catalog, change, repo);
+    return { ...edited, has: { sonarqube: edited.has.sonarqube, semgrep: edited.has.semgrep, dependabot: dependabotOn } };
+  }
+  const loop = /Everesto-Inc\/loop\/stages\/install@([0-9a-f]{40}) # (\S+)/.exec(ci);
+  if (!loop) throw err(409, 'pipeline is not built on Loop — edit ci.yml by hand');
+  if (change.tests !== undefined || change.trivy !== undefined) throw err(409, 'tests / Trivy switches need Loop v1.1 — this pipeline is on Loop v1.0');
+  const [, sha, version] = loop;
+  const has = { sonarqube: STEP_RE.sonarqube.test(ci), semgrep: STEP_RE.semgrep.test(ci), dependabot: dependabotOn };
+  return { ...editCiTools(ci, catalog, change, has, repo, sha, version), has };
+}
+
 export async function setTools(config: Config, repo: string, change: ToolChange, refs: string[], who: string) {
   const token = await githubToken(config, OWNER);
   const { info, project, sonarKey } = await appInfo(token, repo);
@@ -168,42 +186,25 @@ export async function setTools(config: Config, repo: string, change: ToolChange,
   const done: string[] = [];
   const dependabotOn = (await readFile(token, repo, '.github/dependabot.yml')) !== undefined;
   const after: (() => Promise<void>)[] = []; // deletions run only after the commit landed
-  let has: { sonarqube: boolean; semgrep: boolean; dependabot: boolean };
-
-  if (isLoopV11(ci)) {
-    const edited = editCiSwitches(ci, catalog, change, repo);
-    ci = edited.ci;
-    catalog = edited.catalog;
-    done.push(...edited.done);
-    has = { sonarqube: edited.has.sonarqube, semgrep: edited.has.semgrep, dependabot: dependabotOn };
-  } else {
-    const loop = /Everesto-Inc\/loop\/stages\/install@([0-9a-f]{40}) # (\S+)/.exec(ci);
-    if (!loop) throw err(409, 'pipeline is not built on Loop — edit ci.yml by hand');
-    if (change.tests !== undefined || change.trivy !== undefined) throw err(409, 'tests / Trivy switches need Loop v1.1 — this pipeline is on Loop v1.0');
-    const [, sha, version] = loop;
-    has = { sonarqube: STEP_RE.sonarqube.test(ci), semgrep: STEP_RE.semgrep.test(ci), dependabot: dependabotOn };
-    const edited = editCiTools(ci, catalog, change, has, repo, sha, version);
-    ci = edited.ci;
-    catalog = edited.catalog;
-    done.push(...edited.done);
-  }
+  const edited = editPipeline(ci, catalog, change, repo, dependabotOn);
+  ci = edited.ci;
+  catalog = edited.catalog;
+  done.push(...edited.done);
+  const { has } = edited;
 
   if (change.dependabot !== undefined && change.dependabot !== has.dependabot) {
-    const npm = change.dependabot && (await readFile(token, repo, 'package.json')) !== undefined;
-    files.push({ path: '.github/dependabot.yml', content: change.dependabot ? dependabotYml(stack as Stack, { npm }) : null });
-    catalog = setAnnotation(catalog, 'Component', undefined, ANNOTATION_KEY.dependabot, change.dependabot ? 'on' : undefined);
-    done.push(`${change.dependabot ? 'add' : 'remove'} dependabot`);
+    const on = change.dependabot;
+    const npm = on && (await readFile(token, repo, 'package.json')) !== undefined;
+    files.push({ path: '.github/dependabot.yml', content: on ? dependabotYml(stack as Stack, { npm }) : null });
+    catalog = setAnnotation(catalog, 'Component', undefined, ANNOTATION_KEY.dependabot, on ? 'on' : undefined);
+    done.push(`${on ? 'add' : 'remove'} dependabot`);
   }
   if (!done.length) return { changed: false, done };
 
   // SonarQube ON: project + token BEFORE the commit, so the CI run it triggers can analyse.
   if (change.sonarqube === true && !has.sonarqube) {
     await sonarProvision(config, OWNER, repo, repo, [project]);
-    const props = await readFile(token, repo, 'sonar-project.properties');
-    files.push({
-      path: 'sonar-project.properties',
-      content: props ? props.replace(/^sonar\.projectKey=.*$/m, `sonar.projectKey=${repo}`) : `sonar.projectKey=${repo}\n`,
-    });
+    files.push({ path: 'sonar-project.properties', content: sonarProps(await readFile(token, repo, 'sonar-project.properties'), repo) });
   }
   if (change.sonarqube === false && has.sonarqube) {
     const key = sonarKey ?? repo;
