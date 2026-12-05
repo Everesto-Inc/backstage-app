@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { alertApiRef, useApi } from '@backstage/core-plugin-api';
+import { useApi } from '@backstage/core-plugin-api';
+import { toastApiRef } from '@backstage/frontend-plugin-api';
 import { Box, Button, IconButton, TextField, Typography } from '@material-ui/core';
 import AddIcon from '@material-ui/icons/Add';
 import Close from '@material-ui/icons/Close';
@@ -19,7 +20,7 @@ type List = { env: Env; vars: Var[]; editable: boolean; canEdit: boolean; reason
 const VAR = /^[A-Z][A-Z0-9_]{0,63}$/;
 
 export const ConfigPanel = ({ repo, env }: { repo: string; env: Env }) => {
-  const alertApi = useApi(alertApiRef);
+  const toastApi = useApi(toastApiRef);
   const api = useEveresto();
   const list = useAsyncRetry(async (): Promise<List> => api('GET', `/apps/${encodeURIComponent(repo)}/config?env=${env}`), [repo, env]);
   const [rows, setRows] = useState<Var[]>([]);
@@ -40,7 +41,7 @@ export const ConfigPanel = ({ repo, env }: { repo: string; env: Env }) => {
       setSaved(r.changed ? `Committed — now Sync ${r.argocdApp} in ArgoCD (the app restarts with the new values).` : 'Nothing changed.');
       list.retry();
     } catch (e: any) {
-      alertApi.post({ message: e.message, severity: 'error' });
+      toastApi.post({ title: e.message, status: 'danger' });
     } finally { setBusy(false); }
   };
 

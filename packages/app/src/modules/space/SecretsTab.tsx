@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { useEveresto } from './api';
 import { BusyBar, BusyButton } from './Busy';
 import { Entity } from '@backstage/catalog-model';
-import { alertApiRef, useApi } from '@backstage/core-plugin-api';
+import { useApi } from '@backstage/core-plugin-api';
+import { toastApiRef } from '@backstage/frontend-plugin-api';
 import {
   Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Link, TextField, Typography,
 } from '@material-ui/core';
@@ -27,7 +28,7 @@ type List = { env: Env; canEdit: boolean; secrets: { name: string; updatedAt: st
 const VAR = /^[A-Z][A-Z0-9_]{0,63}$/;
 
 export const SecretsTab = ({ entity }: { entity: Entity }) => {
-  const alertApi = useApi(alertApiRef);
+  const toastApi = useApi(toastApiRef);
   const repo = insightsTarget(entity).repo;
   const project = specText(entity.spec?.system);
   const [env, setEnv] = useState<Env>('dev');
@@ -47,14 +48,14 @@ export const SecretsTab = ({ entity }: { entity: Entity }) => {
   const list = useAsyncRetry(async (): Promise<List> => call('GET', `/secrets?env=${env}`), [env, repo]);
   const run = async (fn: () => Promise<void>) => {
     setBusy(true);
-    try { await fn(); list.retry(); } catch (e: any) { alertApi.post({ message: e.message, severity: 'error' }); } finally { setBusy(false); }
+    try { await fn(); list.retry(); } catch (e: any) { toastApi.post({ title: e.message, status: 'danger' }); } finally { setBusy(false); }
   };
 
   const save = () => run(async () => {
     const name = edit!.isNew ? newName : edit!.name;
     const r = await call('POST', '/secrets', { env, name, value });
     setApplyCmd(r.applyCmd);
-    alertApi.post({ message: `${name} saved in ${env} — run the command below (or wait for the next deploy)`, severity: 'success', display: 'transient' });
+    toastApi.post({ title: `${name} saved in ${env} — run the command below (or wait for the next deploy)`, status: 'success', timeout: 5000 });
     setEdit(undefined); setValue(''); setNewName('');
   });
   const remove = () => run(async () => {
@@ -64,7 +65,7 @@ export const SecretsTab = ({ entity }: { entity: Entity }) => {
   });
   const newLogin = async () => {
     setRenewing(true);
-    try { setEsoCmd((await call('POST', '/deployment/eso-login')).cmd); } catch (e: any) { alertApi.post({ message: e.message, severity: 'error' }); } finally { setRenewing(false); }
+    try { setEsoCmd((await call('POST', '/deployment/eso-login')).cmd); } catch (e: any) { toastApi.post({ title: e.message, status: 'danger' }); } finally { setRenewing(false); }
   };
 
   const { value: steps = [] } = useAsync(async (): Promise<SetupStep[]> => (await call('GET', '/deployment/setup')).commands, [repo]);

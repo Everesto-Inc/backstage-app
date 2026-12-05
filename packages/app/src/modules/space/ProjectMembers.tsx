@@ -1,6 +1,7 @@
 import { Fragment, useState } from 'react';
 import { useEveresto } from './api';
-import { alertApiRef, useApi } from '@backstage/core-plugin-api';
+import { useApi } from '@backstage/core-plugin-api';
+import { toastApiRef } from '@backstage/frontend-plugin-api';
 import { useEntity, EntityRefLink } from '@backstage/plugin-catalog-react';
 import { Progress, ResponseErrorPanel } from '@backstage/core-components';
 import {
@@ -86,7 +87,7 @@ export const ProjectMembers = () => {
   const project = entity.metadata.name;
   const [reload, setReload] = useState(0);
   const { value, loading, error } = useMembers(project, reload);
-  const alertApi = useApi(alertApiRef);
+  const toastApi = useApi(toastApiRef);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<{ done: string[]; warn: string[] } | undefined>();
   const [username, setUsername] = useState('');
@@ -113,7 +114,7 @@ export const ProjectMembers = () => {
       // the catalog was refreshed by the backend; give it a few seconds, then reload the list
       setTimeout(() => setReload(r => r + 1), 4000);
     } catch (e: any) {
-      alertApi.post({ message: e.message, severity: 'error' });
+      toastApi.post({ title: e.message, status: 'danger' });
     } finally { setBusy(false); }
   };
   const closeInvite = () => { setInviting(false); setResult(undefined); setUsername(''); setEmail(''); setDisplayName(''); setRoles(['developers']); };

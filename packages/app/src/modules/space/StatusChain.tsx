@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Entity } from '@backstage/catalog-model';
-import { alertApiRef, useApi, useRouteRef } from '@backstage/core-plugin-api';
+import { useApi, useRouteRef } from '@backstage/core-plugin-api';
+import { toastApiRef } from '@backstage/frontend-plugin-api';
 import { entityRouteRef } from '@backstage/plugin-catalog-react';
 import { Box, Button, CircularProgress, Link, Typography } from '@material-ui/core';
 import { BusyButton } from './Busy';
@@ -68,7 +69,7 @@ export const StatusLine = ({ env }: { env?: EnvStatus }) => {
 /** Same, by name — used right after Create deployment, before the catalog entry exists. */
 export const StatusChainOf = ({ repo, project }: { repo: string; project: string }) => {
   const api = useEveresto();
-  const alertApi = useApi(alertApiRef);
+  const toastApi = useApi(toastApiRef);
   const entityRoute = useRouteRef(entityRouteRef);
   const roles = useSpaceRole(project);
   const status = useStatusOf(repo);
@@ -81,9 +82,9 @@ export const StatusChainOf = ({ repo, project }: { repo: string; project: string
     setBusy(true);
     try {
       await api('POST', `/apps/${encodeURIComponent(repo)}/deployment/eso-login`);
-      alertApi.post({ message: 'Cluster access renewed — the cluster picks it up within 5 minutes. This page updates by itself.', severity: 'success', display: 'transient' });
+      toastApi.post({ title: 'Cluster access renewed — the cluster picks it up within 5 minutes. This page updates by itself.', status: 'success', timeout: 5000 });
       status.retry();
-    } catch (e: any) { alertApi.post({ message: `Renew cluster access failed: ${e.message}`, severity: 'error' }); } finally { setBusy(false); }
+    } catch (e: any) { toastApi.post({ title: `Renew cluster access failed: ${e.message}`, status: 'danger' }); } finally { setBusy(false); }
   };
   const secretsHref = `${entityRoute({ namespace: 'default', kind: 'resource', name: `${repo}-gitops` })}/secrets`;
 

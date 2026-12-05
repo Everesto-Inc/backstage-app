@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { alertApiRef, useApi } from '@backstage/core-plugin-api';
+import { useApi } from '@backstage/core-plugin-api';
+import { toastApiRef } from '@backstage/frontend-plugin-api';
 import {
   Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, TextField, Typography,
 } from '@material-ui/core';
@@ -41,7 +42,7 @@ export const CdActions = ({ repo, project, devTag, prodTag, onChange }: {
   repo: string; project: string; devTag?: string; prodTag?: string; onChange: () => void;
 }) => {
   const call = useEveresto();
-  const alertApi = useApi(alertApiRef);
+  const toastApi = useApi(toastApiRef);
   const roles = useRoles(project);
   const [dialog, setDialog] = useState<'deploy' | 'promote' | 'delete' | undefined>();
   const [busy, setBusy] = useState(false);
@@ -54,7 +55,7 @@ export const CdActions = ({ repo, project, devTag, prodTag, onChange }: {
   if (!roles.maintainer) return null;
   const run = async (fn: () => Promise<void>) => {
     setBusy(true);
-    try { await fn(); onChange(); } catch (e: any) { alertApi.post({ message: e.message, severity: 'error' }); } finally { setBusy(false); }
+    try { await fn(); onChange(); } catch (e: any) { toastApi.post({ title: e.message, status: 'danger' }); } finally { setBusy(false); }
   };
   const close = () => { setDialog(undefined); setOut(undefined); setConfirm(''); setTag(''); };
 
@@ -152,7 +153,7 @@ export const CdActions = ({ repo, project, devTag, prodTag, onChange }: {
 /** "Run build" on a CI card: starts ci.yml on main (members of the project). */
 export const RunBuild = ({ repo, project }: { repo: string; project: string }) => {
   const call = useEveresto();
-  const alertApi = useApi(alertApiRef);
+  const toastApi = useApi(toastApiRef);
   const roles = useRoles(project);
   const [busy, setBusy] = useState(false);
   if (!roles.member) return null;
@@ -161,8 +162,8 @@ export const RunBuild = ({ repo, project }: { repo: string; project: string }) =
       setBusy(true);
       try {
         await call('POST', `/apps/${repo}/build`);
-        alertApi.post({ message: `Build of ${repo} started on main — image appears in ~3 min`, severity: 'success', display: 'transient' });
-      } catch (e: any) { alertApi.post({ message: `Run build failed: ${e.message}`, severity: 'error' }); } finally { setBusy(false); }
+        toastApi.post({ title: `Build of ${repo} started on main — image appears in ~3 min`, status: 'success', timeout: 5000 });
+      } catch (e: any) { toastApi.post({ title: `Run build failed: ${e.message}`, status: 'danger' }); } finally { setBusy(false); }
     }}>Run build</BusyButton>
   );
 };
@@ -175,7 +176,7 @@ export const EditDeploymentDialog = ({ repo, project, hasProd, onClose, onDelete
   repo: string; project: string; hasProd: boolean; onClose: () => void; onDeleted?: () => void;
 }) => {
   const call = useEveresto();
-  const alertApi = useApi(alertApiRef);
+  const toastApi = useApi(toastApiRef);
   const roles = useRoles(project);
   const [confirm, setConfirm] = useState('');
   const [busy, setBusy] = useState(false); // delete
@@ -188,7 +189,7 @@ export const EditDeploymentDialog = ({ repo, project, hasProd, onClose, onDelete
   const newLogin = async () => {
     setRenewing(true);
     try { setEsoCmd((await call('POST', `/apps/${repo}/deployment/eso-login`)).cmd); } catch (e: any) {
-      alertApi.post({ message: `Renew cluster access failed: ${e.message}`, severity: 'error' });
+      toastApi.post({ title: `Renew cluster access failed: ${e.message}`, status: 'danger' });
     } finally { setRenewing(false); }
   };
   const rows: [string, string, boolean][] = [
@@ -202,7 +203,7 @@ export const EditDeploymentDialog = ({ repo, project, hasProd, onClose, onDelete
       const r = await call('POST', `/apps/${repo}/deployment/delete`, { confirm: gitops });
       setOut([...r.done, ...r.warn.map((w: string) => `⚠ ${w}`)]);
       onDeleted?.();
-    } catch (e: any) { alertApi.post({ message: `Delete failed: ${e.message}`, severity: 'error' }); } finally { setBusy(false); }
+    } catch (e: any) { toastApi.post({ title: `Delete failed: ${e.message}`, status: 'danger' }); } finally { setBusy(false); }
   };
   return (
     <Dialog open onClose={busy || renewing ? undefined : onClose} maxWidth="md" fullWidth>

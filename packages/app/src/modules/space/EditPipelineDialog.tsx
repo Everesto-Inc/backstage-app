@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { useEveresto } from './api';
 import { BusyBar, BusyButton, SLOW_HINT } from './Busy';
 import { Entity, stringifyEntityRef } from '@backstage/catalog-model';
-import { alertApiRef, useApi } from '@backstage/core-plugin-api';
+import { useApi } from '@backstage/core-plugin-api';
+import { toastApiRef } from '@backstage/frontend-plugin-api';
 import { catalogApiRef } from '@backstage/plugin-catalog-react';
 import {
   Box, Button, Checkbox, Dialog, DialogActions, DialogContent, DialogTitle, Divider,
@@ -29,7 +30,7 @@ const ALWAYS_ON = new Set(['secrets-scan', 'trivy', 'registry']);
 
 export const EditPipelineDialog = ({ entity, onClose, preset, repoOnly }: { entity: Entity; onClose: () => void; preset?: { id: string; on: boolean }; repoOnly?: boolean }) => {
   const catalogApi = useApi(catalogApiRef);
-  const alertApi = useApi(alertApiRef);
+  const toastApi = useApi(toastApiRef);
   const navigate = useNavigate();
 
   const repo = entity.metadata.name;
@@ -82,9 +83,9 @@ export const EditPipelineDialog = ({ entity, onClose, preset, repoOnly }: { enti
       });
       await catalogApi.refreshEntity(stringifyEntityRef(entity)).catch(() => {});
       setResult(out);
-      alertApi.post({ message: `Pipeline of ${repo} saved — CI runs with the new settings`, severity: 'success', display: 'transient' });
+      toastApi.post({ title: `Pipeline of ${repo} saved — CI runs with the new settings`, status: 'success', timeout: 5000 });
     } catch (e: any) {
-      alertApi.post({ message: `Save failed: ${e.message}`, severity: 'error' });
+      toastApi.post({ title: `Save failed: ${e.message}`, status: 'danger' });
     } finally { setBusyAction(undefined); }
   };
 
@@ -93,9 +94,9 @@ export const EditPipelineDialog = ({ entity, onClose, preset, repoOnly }: { enti
     try {
       const out = await call('delete', { confirm: repo });
       setResult(out);
-      alertApi.post({ message: `Application ${repo} deleted`, severity: 'success', display: 'transient' });
+      toastApi.post({ title: `Application ${repo} deleted`, status: 'success', timeout: 5000 });
     } catch (e: any) {
-      alertApi.post({ message: `Delete failed: ${e.message}`, severity: 'error' });
+      toastApi.post({ title: `Delete failed: ${e.message}`, status: 'danger' });
     } finally { setBusyAction(undefined); }
   };
 

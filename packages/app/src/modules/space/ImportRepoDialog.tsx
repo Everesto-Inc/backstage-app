@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { alertApiRef, useApi } from '@backstage/core-plugin-api';
+import { useApi } from '@backstage/core-plugin-api';
+import { toastApiRef } from '@backstage/frontend-plugin-api';
 import {
   Box, Button, Checkbox, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, Link,
   MenuItem, Radio, RadioGroup, TextField, Typography,
@@ -20,7 +21,7 @@ const STACK_OF: Record<string, string> = { Python: 'python', Java: 'java' };
 
 export const ImportRepoDialog = ({ project, open, onClose }: { project: string; open: boolean; onClose: () => void }) => {
   const api = useEveresto();
-  const alertApi = useApi(alertApiRef);
+  const toastApi = useApi(toastApiRef);
   const repos = useAsync(async (): Promise<Repo[]> => (open ? (await api('GET', `/spaces/${project}/importable`)).repos : []), [open, project]);
   const [repo, setRepo] = useState('');
   const [stack, setStack] = useState('python');
@@ -43,7 +44,7 @@ export const ImportRepoDialog = ({ project, open, onClose }: { project: string; 
     try {
       setResult(await api('POST', `/spaces/${project}/import`, { repo, stack, tests, semgrep, sonarqube, dependabot, trivy }));
     } catch (e: any) {
-      alertApi.post({ message: `Import failed: ${e.message}`, severity: 'error' });
+      toastApi.post({ title: `Import failed: ${e.message}`, status: 'danger' });
     } finally { setBusy(false); }
   };
   const access = result?.done.filter(d => d.startsWith('access: ')).map(d => d.slice(8)) ?? [];

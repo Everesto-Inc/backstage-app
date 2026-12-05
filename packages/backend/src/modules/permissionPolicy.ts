@@ -10,7 +10,7 @@
  *
  * To grant someone these rights: add them to `platform-team` in everesto-catalog/platform/org.yaml.
  */
-import { createBackendModule } from '@backstage/backend-plugin-api';
+import { UserInfoService, coreServices, createBackendModule } from '@backstage/backend-plugin-api';
 import {
   announcementCreatePermission,
   announcementDeletePermission,
@@ -74,6 +74,18 @@ const PRIVILEGED_PERMISSIONS = [
 ];
 
 export class PlatformTeamPermissionPolicy implements PermissionPolicy {
+  constructor(private readonly userInfo: Pick<UserInfoService, 'getUserInfo'>) {}
+
+  /** The groups the requesting user belongs to (none without a user, or when they can't be resolved → least access). */
+  private async refsOf(user?: PolicyQueryUser): Promise<string[]> {
+    if (!user) return [];
+    try {
+      return (await this.userInfo.getUserInfo(user.credentials)).ownershipEntityRefs;
+    } catch {
+      return [];
+    }
+  }
+
   async handle(
     request: PolicyQuery,
     user?: PolicyQueryUser,
@@ -82,7 +94,7 @@ export class PlatformTeamPermissionPolicy implements PermissionPolicy {
       isPermission(request.permission, permission),
     );
 
-    const refs = user?.info.ownershipEntityRefs ?? [];
+    const refs = await this.refsOf(user);
     if (isPermission(request.permission, catalogEntityReadPermission)) {
       if (refs.includes(PRIVILEGED_GROUP)) return { result: AuthorizeResult.ALLOW };
       return createCatalogConditionalDecision(request.permission, {
@@ -95,8 +107,7 @@ export class PlatformTeamPermissionPolicy implements PermissionPolicy {
     }
 
     if (isPrivileged) {
-      const inGroup =
-        user?.info.ownershipEntityRefs.includes(PRIVILEGED_GROUP) ?? false;
+      const inGroup = refs.includes(PRIVILEGED_GROUP);
       return {
         result: inGroup ? AuthorizeResult.ALLOW : AuthorizeResult.DENY,
       };
@@ -114,9 +125,9 @@ export const permissionPolicyModule = createBackendModule({
   moduleId: 'platform-team-policy',
   register(reg) {
     reg.registerInit({
-      deps: { policy: policyExtensionPoint },
-      async init({ policy }) {
-        policy.setPolicy(new PlatformTeamPermissionPolicy());
+      deps: { policy: policyExtensionPoint, userInfo: coreServices.userInfo },
+      async init({ policy, userInfo }) {
+        policy.setPolicy(new PlatformTeamPermissionPolicy(userInfo));
       },
     });
   },

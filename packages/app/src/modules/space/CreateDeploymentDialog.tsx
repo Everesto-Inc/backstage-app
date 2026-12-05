@@ -3,7 +3,8 @@ import { StatusChainOf } from './StatusChain';
 import { useEveresto } from './api';
 import { BusyBar, BusyButton, SLOW_HINT } from './Busy';
 import { Entity } from '@backstage/catalog-model';
-import { alertApiRef, useApi } from '@backstage/core-plugin-api';
+import { useApi } from '@backstage/core-plugin-api';
+import { toastApiRef } from '@backstage/frontend-plugin-api';
 import {
   Box, Button, Checkbox, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, Grid,
   IconButton, MenuItem, TextField, Tooltip, Typography,
@@ -87,7 +88,7 @@ const Rows = ({ title, hint, rows, setRows, secret, exempt = [] }: { title: stri
 export const CreateDeploymentDialog = ({ project, apps, open, onClose }: {
   project: string; apps: Entity[]; open: boolean; onClose: () => void;
 }) => {
-  const alertApi = useApi(alertApiRef);
+  const toastApi = useApi(toastApiRef);
   const candidates = apps.filter(a => a.metadata.annotations?.['everesto.live/image']);
   const [repo, setRepo] = useState('');
   // Secrets come ONLY from the app's .env.example (no built-in defaults)
@@ -134,7 +135,7 @@ export const CreateDeploymentDialog = ({ project, apps, open, onClose }: {
         port: Number(port), memoryMi: Number(memory), replicas: Number(replicas), healthPath: health.trim(), publicUrl, redis, grafana, nsKey: key,
       }));
     } catch (e: any) {
-      alertApi.post({ message: `Create deployment failed: ${e.message}`, severity: 'error' });
+      toastApi.post({ title: `Create deployment failed: ${e.message}`, status: 'danger' });
     } finally { setBusy(false); }
   };
 

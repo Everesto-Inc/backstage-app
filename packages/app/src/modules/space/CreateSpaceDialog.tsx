@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
-import { alertApiRef, useApi } from '@backstage/core-plugin-api';
+import { useApi } from '@backstage/core-plugin-api';
+import { toastApiRef } from '@backstage/frontend-plugin-api';
 import { Box, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, TextField, Typography } from '@material-ui/core';
 import { BusyBar, BusyButton } from './Busy';
 import useAsync from 'react-use/esm/useAsync';
@@ -15,7 +16,7 @@ export const CreateSpaceDialog = ({ entity, entityTitle, open, onClose, onCreate
   entity: string; entityTitle: string; open: boolean; onClose: () => void; onCreated: () => void;
 }) => {
   const api = useEveresto();
-  const alertApi = useApi(alertApiRef);
+  const toastApi = useApi(toastApiRef);
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [page, setPage] = useState(0);
@@ -37,7 +38,7 @@ export const CreateSpaceDialog = ({ entity, entityTitle, open, onClose, onCreate
       setDone(r.done);
       onCreated();
     } catch (e: any) {
-      alertApi.post({ message: `Create space failed: ${e.message}`, severity: 'error' });
+      toastApi.post({ title: `Create space failed: ${e.message}`, status: 'danger' });
     } finally { setBusy(false); }
   };
 

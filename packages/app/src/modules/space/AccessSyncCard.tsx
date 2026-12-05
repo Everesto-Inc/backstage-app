@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useEveresto } from './api';
-import { alertApiRef, identityApiRef, useApi } from '@backstage/core-plugin-api';
+import { identityApiRef, useApi } from '@backstage/core-plugin-api';
+import { toastApiRef } from '@backstage/frontend-plugin-api';
 import { Box, Chip, Collapse, Typography } from '@material-ui/core';
 import ExpandMore from '@material-ui/icons/ExpandMore';
 import ExpandLess from '@material-ui/icons/ExpandLess';
@@ -73,7 +74,7 @@ const Grouped = ({ report }: { report: Report }) => (
 
 export const AccessSyncCard = () => {
   const identityApi = useApi(identityApiRef);
-  const alertApi = useApi(alertApiRef);
+  const toastApi = useApi(toastApiRef);
   const { value: refs = [] } = useAsync(async () => (await identityApi.getBackstageIdentity()).ownershipEntityRefs, []);
   const isPlatform = refs.includes('group:default/platform-team');
   const api = useEveresto();
@@ -89,10 +90,10 @@ export const AccessSyncCard = () => {
       const r: Report = await api('POST', `/access/sync?dryRun=${dryRun ? '1' : '0'}`);
       setReport(r);
       if (!dryRun) {
-        alertApi.post({ message: `Synced — ${r.actions.length} change(s) applied`, severity: 'success', display: 'transient' });
+        toastApi.post({ title: `Synced — ${r.actions.length} change(s) applied`, status: 'success', timeout: 5000 });
         status.retry();
       }
-    } catch (e: any) { alertApi.post({ message: `${dryRun ? 'Preview' : 'Sync'} failed: ${e.message}`, severity: 'error' }); } finally { setBusy(undefined); }
+    } catch (e: any) { toastApi.post({ title: `${dryRun ? 'Preview' : 'Sync'} failed: ${e.message}`, status: 'danger' }); } finally { setBusy(undefined); }
   };
   const last = status.value?.lastRun;
   const differences = report ? report.actions.length : 0;
