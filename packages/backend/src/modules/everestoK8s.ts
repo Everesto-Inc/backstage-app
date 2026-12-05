@@ -149,7 +149,7 @@ function cronFieldMatches(field: string, value: number): boolean {
 export function nextCronRun(schedule: string, from: Date): Date | undefined {
   const f = schedule.trim().split(/\s+/);
   if (f.length !== 5 || f.some(x => /[A-Za-z?#]/.test(x))) return undefined;
-  const t = new Date(from.getTime());
+  const t = new Date(from);
   t.setUTCSeconds(0, 0);
   t.setUTCMinutes(t.getUTCMinutes() + 1);
   for (let i = 0; i < 60 * 24 * 32; i++) {          // look ahead one month, minute by minute

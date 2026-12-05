@@ -130,7 +130,7 @@ ${testCommand ? `      test-command: ${testCommand}\n` : ''}      lint: ${sw.lin
 `;
 }
 
-const lineRe = (key: string) => new RegExp(`^( {6})${key}: *(\\S+) *$`, 'm');
+const lineRe = (key: string) => new RegExp(String.raw`^( {6})${key}: *(\S+) *$`, 'm');
 
 /** Current switches of a v1.1 ci.yml (missing key = Loop's default). */
 export function readSwitches(ci: string): Switches {

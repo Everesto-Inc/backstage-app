@@ -16,6 +16,11 @@ import { STATUS } from '../tools/charts';
  */
 type Env = 'dev' | 'prod';
 type Var = { name: string; value: string };
+/** A row being edited: the variable + a stable id for React (rows can be added and removed in the middle). */
+type Row = Var & { id: number };
+let nextId = 0;
+const toRows = (vars: Var[]): Row[] => vars.map(v => ({ ...v, id: nextId++ }));
+const toVars = (rows: Row[]): Var[] => rows.map(({ name, value }) => ({ name, value }));
 type List = { env: Env; vars: Var[]; editable: boolean; canEdit: boolean; reason?: string };
 const VAR = /^[A-Z][A-Z0-9_]{0,63}$/;
 
@@ -23,21 +28,21 @@ export const ConfigPanel = ({ repo, env }: { repo: string; env: Env }) => {
   const toastApi = useApi(toastApiRef);
   const api = useEveresto();
   const list = useAsyncRetry(async (): Promise<List> => api('GET', `/apps/${encodeURIComponent(repo)}/config?env=${env}`), [repo, env]);
-  const [rows, setRows] = useState<Var[]>([]);
+  const [rows, setRows] = useState<Row[]>([]);
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState<string | undefined>();
-  useEffect(() => { setRows(list.value?.vars ?? []); setSaved(undefined); }, [list.value]);
+  useEffect(() => { setRows(toRows(list.value?.vars ?? [])); setSaved(undefined); }, [list.value]);
 
   const d = list.value;
   const edit = !!d?.editable && !!d?.canEdit;
-  const dirty = JSON.stringify(rows) !== JSON.stringify(d?.vars ?? []);
+  const dirty = JSON.stringify(toVars(rows)) !== JSON.stringify(d?.vars ?? []);
   const names = rows.map(r => r.name);
   const valid = rows.every(r => VAR.test(r.name) && !/[\r\n]/.test(r.value)) && new Set(names).size === names.length;
 
   const save = async () => {
     setBusy(true);
     try {
-      const r = await api('POST', `/apps/${encodeURIComponent(repo)}/config`, { env, vars: rows });
+      const r = await api('POST', `/apps/${encodeURIComponent(repo)}/config`, { env, vars: toVars(rows) });
       setSaved(r.changed ? `Committed — now Sync ${r.argocdApp} in ArgoCD (the app restarts with the new values).` : 'Nothing changed.');
       list.retry();
     } catch (e: any) {
@@ -49,7 +54,7 @@ export const ConfigPanel = ({ repo, env }: { repo: string; env: Env }) => {
     <Box mt={2} p={2} borderRadius={12} style={{ border: '1px solid rgba(128,128,128,0.25)' }}>
       <Box display="flex" alignItems="center">
         <Typography variant="subtitle2">Config — plain environment variables · {env} (in git, not secret)</Typography>
-        {edit && <Box ml="auto"><Button size="small" color="primary" variant="outlined" startIcon={<AddIcon />} onClick={() => setRows([...rows, { name: '', value: '' }])}>Add</Button></Box>}
+        {edit && <Box ml="auto"><Button size="small" color="primary" variant="outlined" startIcon={<AddIcon />} onClick={() => setRows([...rows, { name: '', value: '', id: nextId++ }])}>Add</Button></Box>}
       </Box>
       <Typography variant="caption" color="textSecondary">
         Written into apps/{env}/deployment.yaml of {repo}-gitops — visible to everyone who can read the repo. Never put a secret here.
@@ -60,8 +65,8 @@ export const ConfigPanel = ({ repo, env }: { repo: string; env: Env }) => {
       {d?.reason && <Typography variant="body2" color="textSecondary" style={{ marginTop: 8 }}>{d.reason}</Typography>}
       {d && d.editable && rows.length === 0 && <Typography variant="body2" color="textSecondary" style={{ marginTop: 8 }}>No config in {env}.</Typography>}
 
-      {rows.map((r, i) => ( // NOSONAR typescript:S6479 — controlled inputs: a row IS its position (no state of its own to mix up)
-        <Box key={i} display="flex" style={{ gap: 8 }} mt={1}>
+      {rows.map((r, i) => (
+        <Box key={r.id} display="flex" style={{ gap: 8 }} mt={1}>
           <TextField size="small" variant="outlined" placeholder="NAME" value={r.name} disabled={!edit} style={{ flex: 1 }}
             error={!!r.name && !VAR.test(r.name)}
             onChange={e => setRows(rows.map((x, j) => (j === i ? { ...x, name: e.target.value.toUpperCase().replaceAll(/[^A-Z0-9_]/g, '_') } : x)))} />
@@ -81,7 +86,7 @@ export const ConfigPanel = ({ repo, env }: { repo: string; env: Env }) => {
           <BusyButton color="primary" variant="contained" disableElevation busy={busy} busyLabel="Committing…" disabled={!dirty || !valid} onClick={save}>
             Save {env} config
           </BusyButton>
-          {dirty && <Button onClick={() => setRows(d?.vars ?? [])} disabled={busy}>Reset</Button>}
+          {dirty && <Button onClick={() => setRows(toRows(d?.vars ?? []))} disabled={busy}>Reset</Button>}
           {env === 'prod' && dirty && <Typography variant="body2" style={{ color: STATUS.warning }}>This changes PROD.</Typography>}
           {!valid && <Typography variant="caption" style={{ color: STATUS.critical }}>Names: A-Z 0-9 _, each once · values: one line</Typography>}
         </Box>

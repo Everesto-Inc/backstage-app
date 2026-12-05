@@ -20,7 +20,7 @@ import { Config } from '@backstage/config';
 import { gh, githubToken, sonarProvision, sonarRemove } from './everestoActions';
 import { ROLE } from './everestoRoles';
 
-export { ROLE };
+export { ROLE } from './everestoRoles';
 import { infisicalDelete } from './everestoInfisical';
 import { component, setAnnotation } from './everestoYaml';
 import { spaceOf, unregisterApp } from './everestoRegistry';
