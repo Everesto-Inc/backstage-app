@@ -206,8 +206,8 @@ export const ClusterTab = ({ entity }: { entity: Entity }) => {
                     {(k8s?.events ?? []).length > 0 && (
                       <>
                         <Typography variant="subtitle2" style={{ marginTop: 16, color: STATUS.warning }}>Warnings</Typography>
-                        {k8s!.events!.map((e, i) => (
-                          <div key={i} style={row}>
+                        {k8s!.events!.map(e => (
+                          <div key={`${e.reason}|${e.message}`} style={row}>
                             <b style={{ width: 150 }}>{e.reason}{e.count > 1 ? ` ×${e.count}` : ''}</b>
                             <span style={{ flex: 1 }}>{e.message}</span>
                             <Typography variant="caption" color="textSecondary">{e.object} · {dur(e.ageSec)} ago</Typography>

@@ -9,3 +9,7 @@ export const userName = (ref: string) => ref.replace(/^user:(default\/)?/, '').t
 /** Members of a catalog Group (spec.members) as user names. */
 export const membersOf = (group: { spec?: { members?: unknown } } | undefined) =>
   ((group?.spec?.members ?? []) as string[]).map(userName);
+
+/** A catalog spec field as text: strings / numbers / booleans as they are, anything else (objects, missing) as ''. */
+export const specText = (v: unknown): string =>
+  typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean' ? String(v) : '';

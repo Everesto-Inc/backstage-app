@@ -7,6 +7,7 @@ import { useEveresto } from './api';
 import { insightsTarget } from './insights';
 import { useSpaceRole } from './data';
 import { STATUS } from '../tools/charts';
+import { specText } from '../specText';
 
 type Dash = { path: string; uid: string; title: string; imported: boolean; url: string };
 type Link_ = { inGit: boolean; orgId: number | null; dashboards: Dash[] };
@@ -103,7 +104,7 @@ export const GrafanaManage = ({ repo, project }: { repo: string; project: string
 export const GrafanaTab = ({ entity }: { entity: Entity }) => {
   const theme = useTheme();
   const { repo } = insightsTarget(entity);
-  const project = String(entity.spec?.system ?? '');
+  const project = specText(entity.spec?.system);
   const canManage = useSpaceRole(project).maintainer;
   const g = useDashboards(repo);
   const [pick, setPick] = useState(0);

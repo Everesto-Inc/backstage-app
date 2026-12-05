@@ -23,7 +23,7 @@ export const PreviewDialog = ({
         Preview — nothing is changed. The real action will:
       </Typography>
       <Box component="ol" pl={3} m={0} style={{ lineHeight: 1.8 }}>
-        {steps.map((s, i) => (
+        {steps.map((s, i) => ( // NOSONAR typescript:S6479 — fixed list of steps, never reordered
           <li key={i}>{s}</li>
         ))}
       </Box>

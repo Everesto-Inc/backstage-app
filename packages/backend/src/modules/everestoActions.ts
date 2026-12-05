@@ -12,6 +12,7 @@
  *
  * Credentials: GitHub = the GitHub App (integrations.github), SonarQube = sonarqube.apiKey.
  */
+import { specText } from './everestoCommon';
 import {
   coreServices,
   createBackendModule,
@@ -256,9 +257,9 @@ export const everestoActionsModule = createBackendModule({
       deps: { scaffolder: scaffolderActionsExtensionPoint, config: coreServices.rootConfig, catalog: catalogServiceRef, auth: coreServices.auth },
       async init({ scaffolder, config, catalog, auth }) {
         // entity of a space (System.spec.domain) — entity admins may create in every space of their entity
-        const entityOf = async (space: string) => String((await catalog.getEntityByRef(
+        const entityOf = async (space: string) => specText((await catalog.getEntityByRef(
           `system:default/${space}`, { credentials: await auth.getOwnServiceCredentials() },
-        ))?.spec?.domain ?? '');
+        ))?.spec?.domain);
         scaffolder.addActions(requireSpaceMember(entityOf), registerApp(config, entityOf), sonarqubeSetup(config), githubSecureRepo(config));
       },
     });

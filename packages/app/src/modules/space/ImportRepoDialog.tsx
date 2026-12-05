@@ -76,8 +76,8 @@ export const ImportRepoDialog = ({ project, open, onClose }: { project: string; 
         ) : (
           <>
             <Typography variant="body2" color="textSecondary" paragraph>
-              For a repository that already exists in Everesto-Inc (e.g. transferred from a personal account). Backstage opens a
-              <b> pull request</b> that replaces its CI with Loop — you review and merge it. Every run then ends with a scanned image in ghcr.io.
+              For a repository that already exists in Everesto-Inc (e.g. transferred from a personal account). Backstage opens a{' '}
+              <b>pull request</b> that replaces its CI with Loop — you review and merge it. Every run then ends with a scanned image in ghcr.io.
             </Typography>
             {repos.loading && <BusyBar busy hint="Loading the organisation's repositories…" />}
             {repos.error && <Typography style={{ color: STATUS.critical }}>{repos.error.message}</Typography>}

@@ -16,6 +16,7 @@ import { EditPipelineDialog, SWITCHABLE } from '../space/EditPipelineDialog';
 import { CdActions, EditDeploymentDialog } from '../space/CdActions';
 import EditIcon from '@material-ui/icons/Edit';
 import { insightsTarget, useInsights } from '../space/insights';
+import { specText } from '../specText';
 
 const useStyles = makeStyles(theme => ({
   row: {
@@ -64,7 +65,7 @@ const CdToolsCard = () => {
   const classes = useStyles();
   const { entity } = useEntity();
   const { value: d, retry } = useInsights(entity);
-  const project = String(entity.spec?.system ?? '');
+  const project = specText(entity.spec?.system);
   const repo = insightsTarget(entity).repo;
   const tool = (id: string) => CD_TOOLS.find(t => t.id === id)!;
   const [editing, setEditing] = useState(false);
@@ -103,7 +104,7 @@ const CiToolsCard = () => {
   const classes = useStyles();
   const { entity } = useEntity();
   // same rule as the backend (setTools): maintainers + managers (+ entity managers, owner)
-  const isOwner = useSpaceRole(String(entity.spec?.system ?? '')).maintainer;
+  const isOwner = useSpaceRole(specText(entity.spec?.system)).maintainer;
   const [action, setAction] = useState<Action | undefined>();
   // Add / Remove = the Edit pipeline dialog, for the tools Backstage can switch in a Loop pipeline (SonarQube, Semgrep, Dependabot)
   const switchable = (t: Tool) => entity.kind === 'Component' && t.id in SWITCHABLE;

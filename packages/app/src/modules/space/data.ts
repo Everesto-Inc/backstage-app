@@ -1,8 +1,8 @@
-import { useApi } from '@backstage/core-plugin-api';
 import { catalogApiRef } from '@backstage/plugin-catalog-react';
-import { identityApiRef } from '@backstage/core-plugin-api';
+import { identityApiRef, useApi } from '@backstage/core-plugin-api';
 import { Entity, stringifyEntityRef } from '@backstage/catalog-model';
 import useAsync from 'react-use/esm/useAsync';
+import { specText } from '../specText';
 
 /**
  * Data model (Backstage catalog):
@@ -43,7 +43,7 @@ export const useProjects = (domain: string, reload = 0) => {
 
 /** One rule for every view (space card, Pipelines tab): docs are never CI, CD = gitops/deployment Resources. */
 export const classifyParts = (items: Entity[]) => {
-  const type = (e: Entity) => String(e.spec?.type ?? '');
+  const type = (e: Entity) => specText(e.spec?.type);
   return {
     ci: items.filter(e => e.kind === 'Component' && !['repository', 'documentation'].includes(type(e))),
     repoOnly: items.filter(e => e.kind === 'Component' && type(e) === 'repository'),
@@ -101,7 +101,7 @@ export const useSpaceRole = (system: string) => {
   const { value } = useAsync(async () => {
     const refs = (await identityApi.getBackstageIdentity()).ownershipEntityRefs;
     const sys = system ? await catalogApi.getEntityByRef(`system:default/${system}`) : undefined;
-    return { refs, entity: String(sys?.spec?.domain ?? '') };
+    return { refs, entity: specText(sys?.spec?.domain) };
   }, [system]);
   const refs = value?.refs ?? [];
   const has = (g: string) => refs.includes(`group:default/${g}`);

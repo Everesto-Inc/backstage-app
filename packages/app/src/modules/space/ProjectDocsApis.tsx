@@ -5,6 +5,7 @@ import { Box, Button, Grid, Typography, makeStyles } from '@material-ui/core';
 import CodeIcon from '@material-ui/icons/Code';
 import OpenInNew from '@material-ui/icons/OpenInNew';
 import { useProjectParts } from './data';
+import { specText } from '../specText';
 
 const useStyles = makeStyles(theme => ({
   card: {
@@ -97,7 +98,7 @@ export const ProjectApiDocs = () => {
           <DocCard
             icon={<CodeIcon color="primary" />}
             title={<EntityRefLink entityRef={a}>{a.metadata.name}</EntityRefLink>}
-            text={`${String(a.spec?.type ?? '')} · ${a.metadata.description ?? ''}`}
+            text={`${specText(a.spec?.type)} · ${a.metadata.description ?? ''}`}
             action={{ label: 'Open spec', href: `/catalog/${a.metadata.namespace ?? 'default'}/api/${a.metadata.name}/definition` }}
           />
         </Grid>

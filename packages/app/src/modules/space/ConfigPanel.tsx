@@ -59,7 +59,7 @@ export const ConfigPanel = ({ repo, env }: { repo: string; env: Env }) => {
       {d?.reason && <Typography variant="body2" color="textSecondary" style={{ marginTop: 8 }}>{d.reason}</Typography>}
       {d && d.editable && rows.length === 0 && <Typography variant="body2" color="textSecondary" style={{ marginTop: 8 }}>No config in {env}.</Typography>}
 
-      {rows.map((r, i) => (
+      {rows.map((r, i) => ( // NOSONAR typescript:S6479 — controlled inputs: a row IS its position (no state of its own to mix up)
         <Box key={i} display="flex" style={{ gap: 8 }} mt={1}>
           <TextField size="small" variant="outlined" placeholder="NAME" value={r.name} disabled={!edit} style={{ flex: 1 }}
             error={!!r.name && !VAR.test(r.name)}

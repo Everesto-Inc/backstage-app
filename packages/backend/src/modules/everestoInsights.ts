@@ -13,7 +13,7 @@
  * the app registry (everestoRegistry), never from the repo.
  */
 import { envTemplate } from './everestoEnvTemplate';
-import { err, membersOf } from './everestoCommon';
+import { err, membersOf, specText } from './everestoCommon';
 import { coreServices, createBackendPlugin } from '@backstage/backend-plugin-api';
 import Router from 'express-promise-router';
 import express from 'express';
@@ -377,7 +377,7 @@ export const everestoInsightsPlugin = createBackendPlugin({
             const mine = systems.map(sys => {
               const space = sys.metadata.name;
               const roles = ['managers', 'maintainers', 'developers', 'viewers'].filter(r => refs.includes(`group:default/${space}-${r}`));
-              return { space, title: sys.metadata.title ?? space, entity: String(sys.spec?.domain ?? ''), roles: owner ? ['owner', ...roles] : roles };
+              return { space, title: sys.metadata.title ?? space, entity: specText(sys.spec?.domain), roles: owner ? ['owner', ...roles] : roles };
             }).filter(x => x.roles.length);
             const out = await Promise.all(mine.map(async x => {
               const repos = Object.entries(registry).filter(([, sp]) => sp === x.space).map(([r]) => r);
@@ -405,7 +405,7 @@ export const everestoInsightsPlugin = createBackendPlugin({
               const r = await gh(token, 'GET', `/search/issues?q=${encodeURIComponent(`is:pr is:open org:${OWNER} ${q}`)}&sort=updated&per_page=20`);
               if (!r.ok) throw err(r.status === 403 || r.status === 429 ? 429 : 502, 'GitHub search is busy — try again in a minute');
               return ((r.json?.items ?? []) as any[]).map(i => ({
-                repo: String(i.repository_url ?? '').split('/').pop(), number: i.number, title: i.title, url: i.html_url,
+                repo: specText(i.repository_url).split('/').pop(), number: i.number, title: i.title, url: i.html_url,
                 author: i.user?.login, updatedAt: i.updated_at, draft: !!i.draft,
               }));
             };
@@ -594,7 +594,7 @@ export const everestoInsightsPlugin = createBackendPlugin({
             const credentials = await auth.getOwnServiceCredentials();
             const sys = await catalog.getEntityByRef(`system:default/${space}`, { credentials });
             if (!sys) { res.status(404).json({ error: `space ${space} not found` }); return; }
-            const mayGive = givableRoles(refs, space, String(sys.spec?.domain ?? ''));
+            const mayGive = givableRoles(refs, space, specText(sys.spec?.domain));
             const refused = roles.filter(r => !mayGive.includes(r));
             if (refused.length) {
               res.status(403).json({ error: mayGive.length

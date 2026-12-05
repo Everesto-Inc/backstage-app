@@ -1,5 +1,4 @@
 import { useState } from 'react';
-import { Entity } from '@backstage/catalog-model';
 import { EntityRefLink, useEntity } from '@backstage/plugin-catalog-react';
 import { InfoCard, Progress } from '@backstage/core-components';
 import { Box, Button, Tooltip, Typography } from '@material-ui/core';

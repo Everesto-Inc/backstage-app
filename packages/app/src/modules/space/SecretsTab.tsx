@@ -15,6 +15,7 @@ import { SetupStep, SetupSteps } from './CdActions';
 import { ago, insightsTarget, nsOf } from './insights';
 import { useSpaceRole } from './data';
 import { ConfigPanel } from './ConfigPanel';
+import { specText } from '../specText';
 
 /**
  * Deployment → Secrets tab (real). Infisical project <app>-gitops, env dev / prod — plus the plain Config (ConfigPanel).
@@ -28,7 +29,7 @@ const VAR = /^[A-Z][A-Z0-9_]{0,63}$/;
 export const SecretsTab = ({ entity }: { entity: Entity }) => {
   const alertApi = useApi(alertApiRef);
   const repo = insightsTarget(entity).repo;
-  const project = String(entity.spec?.system ?? '');
+  const project = specText(entity.spec?.system);
   const [env, setEnv] = useState<Env>('dev');
   const [edit, setEdit] = useState<{ name: string; isNew: boolean } | undefined>();
   const [value, setValue] = useState('');
@@ -93,7 +94,7 @@ export const SecretsTab = ({ entity }: { entity: Entity }) => {
         </Box>
         {list.loading && <Box mt={1}><BusyBar busy hint={`Loading ${env} secrets from Infisical…`} /></Box>}
         {list.error && <Typography variant="body2" style={{ color: STATUS.critical }}>{list.error.message}</Typography>}
-        {d && d.secrets.length === 0 && <Typography variant="body2" color="textSecondary">No secrets in {env} yet.</Typography>}
+        {d?.secrets.length === 0 && <Typography variant="body2" color="textSecondary">No secrets in {env} yet.</Typography>}
         {d?.secrets.map(s => (
           <div key={s.name} style={row}>
             <Lock style={{ fontSize: 16, opacity: 0.6 }} />

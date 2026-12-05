@@ -40,7 +40,7 @@ export const ToolLogo = ({ tool, size = 36 }: { tool: Tool; size?: number }) => 
   return (
     <span style={tile} title={tool.name}>
       {logo ? (
-        <svg viewBox="0 0 24 24" width={size * 0.55} height={size * 0.55} role="img" aria-label={tool.name}>
+        <svg viewBox="0 0 24 24" width={size * 0.55} height={size * 0.55} role="img" aria-label={tool.name}>{/* NOSONAR typescript:S6819 — inline SVG icon: role="img" + aria-label is the WAI-ARIA pattern */}
           <path d={logo.path} fill={ink} />
         </svg>
       ) : (

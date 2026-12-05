@@ -66,7 +66,7 @@ const Rows = ({ title, hint, rows, setRows, secret, exempt = [] }: { title: stri
   <Box mt={2}>
     <Typography variant="subtitle2">{title}</Typography>
     <Typography variant="caption" color="textSecondary">{hint}</Typography>
-    {rows.map((r, i) => (
+    {rows.map((r, i) => ( // NOSONAR typescript:S6479 — controlled inputs: a row IS its position (no state of its own to mix up)
       <Box key={i} display="flex" style={{ gap: 8 }} mt={1}>
         <TextField size="small" variant="outlined" placeholder="NAME" value={r.name} style={{ flex: 1 }}
           error={!!r.name && !VAR.test(r.name)} disabled={r.required}

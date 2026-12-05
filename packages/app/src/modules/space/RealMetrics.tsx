@@ -11,6 +11,7 @@ import RemoveCircleOutline from '@material-ui/icons/RemoveCircleOutline';
 import useAsync from 'react-use/esm/useAsync';
 import { Insights, Run, StepResult, ago, fmtDuration, insightsTarget, nsOf, pipelinePath, useInsights } from './insights';
 import { Meter, STATUS, Sparkline, StatTile } from '../tools/charts';
+import { specText } from '../specText';
 
 const useStyles = makeStyles(theme => ({
   metrics: {
@@ -105,7 +106,7 @@ export const RealCiMetrics = ({ entity }: { entity: Entity }) => {
             [last?.status !== 'completed', () => <Muted>running…</Muted>],
           ], () => <Bad>{`Failed${d.failedStep ? ` · ${d.failedStep}` : ''}`}</Bad>)}
           {d.runs && d.runs.length > 0 && <RunBars runs={d.runs} />}
-          <Box mt={0.5}><RunBuild repo={insightsTarget(entity).repo} project={String(entity.spec?.system ?? '')} /></Box>
+          <Box mt={0.5}><RunBuild repo={insightsTarget(entity).repo} project={specText(entity.spec?.system)} /></Box>
         </Box>
       </Metric>
       <Metric label={`Commits · 14 days · ${commits.reduce((a, b) => a + b.count, 0)}`}>
@@ -150,7 +151,7 @@ export const RealCdMetrics = ({ entity }: { entity: Entity }) => {
   const c = useStyles();
   const { value: d, loading, retry } = useInsights(entity);
   const status = useStatus(entity); // plain-language status chain (falls back to the ArgoCD badge)
-  const project = String(entity.spec?.system ?? '');
+  const project = specText(entity.spec?.system);
   if (loading && !d) return <Box px={3} pb={2}><Muted>Loading…</Muted></Box>;
   const repo = insightsTarget(entity).repo;
   const dev = d?.envs?.dev;
@@ -340,7 +341,7 @@ export const RealQualityTab = ({ entity }: { entity: Entity }) => {
       uploads the first analysis. {open}</>);
   }
   if (!s.analysed) return note('Not analysed yet', <>The project exists but no analysis has finished — the next CI run on main fills this tab. {open}</>);
-  const num = (n?: number) => (n === undefined ? '—' : n);
+  const num = (n?: number) => n ?? '—';
   const pctv = (n?: number) => (n === undefined ? '—' : `${n.toFixed(1)} %`);
   const debtText = (m: number) => {
     if (m >= 480) return `${Math.round(m / 480)} d`; // SonarQube: 1 day = 8 h
@@ -354,7 +355,7 @@ export const RealQualityTab = ({ entity }: { entity: Entity }) => {
     <Grid container spacing={2}>
       {empty && (
         <Grid item xs={12}>
-          {note('SonarQube read no source code — these numbers mean nothing yet', <>The last analysis indexed <b>0 lines of code</b>
+          {note('SonarQube read no source code — these numbers mean nothing yet', <>The last analysis indexed <b>0 lines of code</b>{' '}
             (only tests, or nothing). Tell SonarQube where the code is: <code>sonar.sources</code> (and <code>sonar.tests</code>) in the
             repository's <code>sonar-project.properties</code>, e.g. <code>sonar.sources=app</code> · <code>sonar.tests=tests</code> —
             then the next CI run on main analyses it. {open}</>)}

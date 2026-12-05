@@ -4,6 +4,7 @@
  * spec.system / spec.owner forced to the registered space; a mismatch is logged. The platform catalog
  * (everesto-catalog) is trusted as-is.
  */
+import { specText } from './everestoCommon';
 import { Entity } from '@backstage/catalog-model';
 import { Config } from '@backstage/config';
 import { LoggerService, coreServices, createBackendModule } from '@backstage/backend-plugin-api';
@@ -39,7 +40,7 @@ class SpaceGuardProcessor implements CatalogProcessor {
     try { registry = await readRegistry(await githubToken(this.config, 'Everesto-Inc')); } catch { return entity; }
     const out = guardEntity(entity, repo, registry);
     if (out.changedFrom) {
-      this.logger.warn(`catalog guard: ${entity.kind} ${entity.metadata.name} in ${repo} claims space ${out.changedFrom}; registry says ${out.entity.spec?.system} — using the registry`);
+      this.logger.warn(`catalog guard: ${entity.kind} ${entity.metadata.name} in ${repo} claims space ${out.changedFrom}; registry says ${specText(out.entity.spec?.system)} — using the registry`);
     }
     return out.entity;
   }

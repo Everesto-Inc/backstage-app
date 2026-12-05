@@ -1,6 +1,7 @@
 import { useEveresto } from './api';
 import { Entity } from '@backstage/catalog-model';
 import useAsyncRetry from 'react-use/esm/useAsyncRetry';
+import { specText } from '../specText';
 
 /** Real pipeline data from the backend (packages/backend/src/modules/everestoInsights.ts). */
 export type StepResult = 'success' | 'failure' | 'skipped' | 'cancelled' | null | undefined;
@@ -66,7 +67,7 @@ export type Insights = {
 /** The CI repo behind a card: the Component itself, or "<repo>" for its CD Resource "<repo>-gitops". */
 export const insightsTarget = (e: Entity) => ({
   repo: e.metadata.name.replace(/-gitops$/, ''),
-  project: String(e.spec?.system ?? ''),
+  project: specText(e.spec?.system),
 });
 
 /** Pipeline data URL of an app (SonarQube key from its annotation; '0' = SonarQube switched off). */
@@ -96,4 +97,4 @@ export const fmtDuration = (sec?: number) => {
 
 /** The app's namespace per environment: dev-<key> / prod-<key> (key chosen at Create deployment; older: the space). */
 export const nsOf = (e: Entity, env: 'dev' | 'prod') =>
-  `${env}-${e.metadata.annotations?.['everesto.live/namespace'] ?? String(e.spec?.system ?? '')}`;
+  `${env}-${e.metadata.annotations?.['everesto.live/namespace'] ?? specText(e.spec?.system)}`;

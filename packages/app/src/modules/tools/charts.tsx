@@ -85,7 +85,7 @@ export const Sparkline = ({
 
   return (
     <Box position="relative" mt={1}>
-      <svg
+      <svg // NOSONAR typescript:S6819 — inline SVG chart: role="img" + aria-label is the WAI-ARIA pattern
         viewBox={`0 0 ${W} ${height}`}
         width="100%"
         height={height}

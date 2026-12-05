@@ -9,6 +9,7 @@ import { STATUS } from '../tools/charts';
 import { useEveresto } from './api';
 import { useSpaceRole } from './data';
 import { insightsTarget } from './insights';
+import { specText } from '../specText';
 
 /**
  * "Where is my deployment?" — the status chain from the backend (GET /apps/:repo/status), in plain words:
@@ -145,5 +146,5 @@ export const StatusChainOf = ({ repo, project }: { repo: string; project: string
 };
 
 export const StatusChain = ({ entity }: { entity: Entity }) => (
-  <StatusChainOf repo={insightsTarget(entity).repo} project={String(entity.spec?.system ?? '')} />
+  <StatusChainOf repo={insightsTarget(entity).repo} project={specText(entity.spec?.system)} />
 );

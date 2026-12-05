@@ -14,6 +14,7 @@ import { TOOLS, toolState } from '../tools/tools';
 import { useSpaceRole } from './data';
 import { ToolLogo } from '../tools/ToolLogo';
 import { STATUS } from '../tools/charts';
+import { specText } from '../specText';
 
 /**
  * Edit pipeline — REAL: saves tool switches (backend POST /api/everesto/apps/:repo/tools) and
@@ -32,7 +33,7 @@ export const EditPipelineDialog = ({ entity, onClose, preset, repoOnly }: { enti
   const navigate = useNavigate();
 
   const repo = entity.metadata.name;
-  const project = String(entity.spec?.system ?? '');
+  const project = specText(entity.spec?.system);
   const sonarKey = entity.metadata.annotations?.['sonarqube.org/project-key'];
   const role = useSpaceRole(project); // includes entity admins
   const canEdit = role.maintainer;
