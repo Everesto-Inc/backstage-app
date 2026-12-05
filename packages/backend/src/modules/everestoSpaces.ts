@@ -101,7 +101,7 @@ export function addToAll(all: string, name: string) {
   lines.forEach((l, i) => { if (/^\s*- \.\/spaces\//.test(l)) at = i; });
   if (at < 0) lines.forEach((l, i) => { if (/^\s*- \.\/entities\//.test(l)) at = i; });
   if (at < 0) throw err(500, 'all.yaml has no ./entities/ or ./spaces/ target — cannot add the space');
-  const indent = /^\s*/.exec(lines[at])![0];
+  const indent = /^\s*/.exec(lines[at])?.[0] ?? '';
   lines.splice(at + 1, 0, `${indent}- ${line}${' '.repeat(Math.max(1, 29 - line.length))}# space — created in Backstage`);
   return lines.join('\n');
 }

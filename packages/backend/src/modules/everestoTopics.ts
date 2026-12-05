@@ -11,9 +11,18 @@ import { OWNER } from './everestoManage';
 
 type Report = { actions: string[]; warnings: string[] };
 
+/** "--a-b--" → "a-b" (a loop, not a regex: no backtracking on any input). */
+const trimDashes = (s: string) => {
+  let a = 0;
+  let b = s.length;
+  while (a < b && s[a] === '-') a++;
+  while (b > a && s[b - 1] === '-') b--;
+  return s.slice(a, b);
+};
+
 /** Pure: catalog tags → valid GitHub topics (lowercase a-z 0-9 -, max 50 chars, max 20, sorted, no duplicates). */
 export function wantedTopics(tags: unknown): string[] {
-  const list = (Array.isArray(tags) ? tags : []).map(t => String(t).toLowerCase().trim().replaceAll(/[^a-z0-9-]+/g, '-').replaceAll(/^-+|-+$/g, ''))
+  const list = (Array.isArray(tags) ? tags : []).map(t => String(t).toLowerCase().trim().replaceAll(/[^a-z0-9-]+/g, '-')).map(trimDashes)
     .filter(t => t && t.length <= 50);
   return [...new Set(list)].sort((a, b) => a.localeCompare(b)).slice(0, 20);
 }

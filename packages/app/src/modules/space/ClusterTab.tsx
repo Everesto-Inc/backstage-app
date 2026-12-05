@@ -60,7 +60,7 @@ const RunDot = ({ r, onClick }: { r?: Run; onClick?: () => void }) => {
 };
 
 /** CronJobs of the app (+ one-off jobs like migrations): when they run, how the last runs went, their logs. */
-const ScheduledJobs = ({ env, k8s, openLogs }: { env: string; k8s: K8s; openLogs: (env: string, pod: string) => void }) => {
+const ScheduledJobs = ({ env, k8s, openLogs }: { env: string; k8s: K8s; openLogs: (env: string, pod: string | undefined) => void }) => {
   const crons = k8s?.cronJobs ?? [];
   const oneOff = k8s?.oneOffJobs ?? [];
   if (!crons.length && !oneOff.length) return null;
@@ -97,10 +97,10 @@ const ScheduledJobs = ({ env, k8s, openLogs }: { env: string; k8s: K8s; openLogs
                     </td>
                     <td style={td}>{nextRun(c)}</td>
                     <td style={td}>
-                      {c.runs.map(r => <RunDot key={r.name} r={r} onClick={r.pod ? () => openLogs(env, r.pod!) : undefined} />)}
+                      {c.runs.map(r => <RunDot key={r.name} r={r} onClick={r.pod ? () => openLogs(env, r.pod) : undefined} />)}
                       {!c.runs.length && <Typography variant="caption" color="textSecondary">no runs kept</Typography>}
                     </td>
-                    <td style={td}>{last?.pod && <Button size="small" variant="outlined" onClick={() => openLogs(env, last.pod!)}>Logs</Button>}</td>
+                    <td style={td}>{last?.pod && <Button size="small" variant="outlined" onClick={() => openLogs(env, last.pod)}>Logs</Button>}</td>
                   </tr>
                 );
               })}
@@ -117,7 +117,7 @@ const ScheduledJobs = ({ env, k8s, openLogs }: { env: string; k8s: K8s; openLogs
               <code style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>{j.name}</code>
               <span style={{ fontWeight: 600, color: runColor(j) }}>{j.status}</span>
               <Typography variant="caption" color="textSecondary">{dur(j.startAgeSec)} ago · took {secs(j.durationSec)}</Typography>
-              {j.pod && <Button size="small" variant="outlined" onClick={() => openLogs(env, j.pod!)}>Logs</Button>}
+              {j.pod && <Button size="small" variant="outlined" onClick={() => openLogs(env, j.pod)}>Logs</Button>}
             </div>
           ))}
         </>
@@ -137,7 +137,8 @@ export const ClusterTab = ({ entity }: { entity: Entity }) => {
   const api = useEveresto();
   const get = (path: string) => api('GET', `/apps/${encodeURIComponent(repo)}${path}`);
   const data = useAsyncRetry(async (): Promise<Data> => get('/k8s'), [repo]);
-  const openLogs = async (env: string, pod: string, previous = false) => {
+  const openLogs = async (env: string, pod: string | undefined, previous = false) => {
+    if (!pod) return;
     setLogs({ env, pod, previous });
     try {
       const r = await get(`/k8s/logs?env=${env}&pod=${encodeURIComponent(pod)}&tail=300${previous ? '&previous=1' : ''}`);

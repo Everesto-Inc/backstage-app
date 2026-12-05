@@ -14,7 +14,7 @@ const SEP = /\n---[ \t]*\n/;
 export function docs(text: string | undefined): Obj[] {
   if (!text) return [];
   return parseAllDocuments(text)
-    .filter(d => !(d as any).errors?.length)
+    .filter(d => !d.errors?.length)
     .map(d => (d as Document).toJS() as Obj)
     .filter(d => d && typeof d === 'object');
 }

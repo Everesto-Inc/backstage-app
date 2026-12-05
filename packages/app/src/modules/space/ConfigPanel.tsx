@@ -63,7 +63,7 @@ export const ConfigPanel = ({ repo, env }: { repo: string; env: Env }) => {
       {list.loading && <Box mt={1}><BusyBar busy hint={`Loading ${env} config…`} /></Box>}
       {list.error && <Typography variant="body2" style={{ color: STATUS.critical }}>{list.error.message}</Typography>}
       {d?.reason && <Typography variant="body2" color="textSecondary" style={{ marginTop: 8 }}>{d.reason}</Typography>}
-      {d && d.editable && rows.length === 0 && <Typography variant="body2" color="textSecondary" style={{ marginTop: 8 }}>No config in {env}.</Typography>}
+      {d?.editable && rows.length === 0 && <Typography variant="body2" color="textSecondary" style={{ marginTop: 8 }}>No config in {env}.</Typography>}
 
       {rows.map((r, i) => (
         <Box key={r.id} display="flex" style={{ gap: 8 }} mt={1}>
@@ -76,7 +76,7 @@ export const ConfigPanel = ({ repo, env }: { repo: string; env: Env }) => {
         </Box>
       ))}
 
-      {d && d.editable && !d.canEdit && (
+      {d?.editable && !d.canEdit && (
         <Typography variant="caption" color="textSecondary" component="div" style={{ marginTop: 8 }}>
           Changing {env} config needs {env === 'prod' ? 'manager' : 'developer, maintainer or manager'} rights.
         </Typography>

@@ -21,6 +21,14 @@ import {
 } from '@material-ui/core';
 import PersonAddIcon from '@material-ui/icons/PersonAdd';
 import { Member, ROLES, ROLE_LABEL, Role, useMembers, useSpaceRole } from './data';
+
+/** A text field of a catalog User's spec.profile (picture, displayName, email) — narrowed, no type assertion. */
+const profileOf = (user: Member['user'], key: 'picture' | 'displayName' | 'email'): string | undefined => {
+  const profile = user.spec?.profile;
+  if (!profile || typeof profile !== 'object' || Array.isArray(profile)) return undefined;
+  const value = profile[key];
+  return typeof value === 'string' ? value : undefined;
+};
 import { AccessSyncCard } from './AccessSyncCard';
 import { BusyBar, BusyButton } from './Busy';
 
@@ -149,15 +157,15 @@ export const ProjectMembers = () => {
       <div className={classes.list}>
         {people.map(({ user, roles: theirs }) => (
           <div key={user.metadata.name} className={classes.row}>
-            <Avatar src={(user.spec as any)?.profile?.picture} style={{ width: 36, height: 36 }}>
-              {(((user.spec as any)?.profile?.displayName ?? user.metadata.name) as string)[0].toUpperCase()}
+            <Avatar src={profileOf(user, 'picture')} style={{ width: 36, height: 36 }}>
+              {(profileOf(user, 'displayName') ?? user.metadata.name)[0].toUpperCase()}
             </Avatar>
             <Box minWidth={0}>
               <EntityRefLink entityRef={user} style={{ fontWeight: 600 }}>
-                {(user.spec as any)?.profile?.displayName ?? user.metadata.name}
+                {profileOf(user, 'displayName') ?? user.metadata.name}
               </EntityRefLink>
               <Typography variant="caption" color="textSecondary" component="div">
-                @{user.metadata.name} · {(user.spec as any)?.profile?.email ?? 'no email'}
+                @{user.metadata.name} · {profileOf(user, 'email') ?? 'no email'}
               </Typography>
             </Box>
             <Box ml="auto" display="flex" alignItems="center" flexWrap="wrap" justifyContent="flex-end" style={{ gap: 8 }}>

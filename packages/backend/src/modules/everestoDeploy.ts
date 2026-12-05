@@ -261,7 +261,8 @@ export async function promote(config: Config, repo: string, refs: string[], who:
   const { project } = await appInfo(token, repo);
   if (!allowed(refs, project, [...ROLE.PROD])) throw err(403, `only managers of ${project} can promote to prod`);
   const { gitops, dev, prod } = await requireDeployment(token, repo);
-  const devTag = tagOf(dev)!;
+  const devTag = tagOf(dev);
+  if (!devTag) throw err(409, `${gitops}/apps/dev has no image tag yet — Deploy to dev first`);
   const nsKey = await nsKeyOf(token, repo, project);
   if (prod && tagOf(prod) === devTag) throw err(409, `prod already runs ${devTag}`);
 

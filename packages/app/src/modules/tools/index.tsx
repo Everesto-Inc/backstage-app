@@ -27,7 +27,7 @@ const toolTabs = TOOLS.filter(tool => tool.tab).map(tool =>
     name: `devops-${tool.id}`,
     params: {
       path: `/${tool.id}`,
-      title: tool.tab!,
+      title: tool.tab ?? tool.name,   // filtered above: every tool here has a tab
       group: tool.group,
       filter: tool.stage === 'ci' ? 'kind:component' : 'kind:resource',
       loader: async () => {

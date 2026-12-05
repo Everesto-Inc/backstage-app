@@ -306,7 +306,7 @@ export const everestoInsightsPlugin = createBackendPlugin({
           } catch (e) { fail(res, e); }
         });
 
-        const envOf = (v: unknown): 'dev' | 'prod' | undefined => (['dev', 'prod'].includes(String(v)) ? (v as 'dev' | 'prod') : undefined);
+        const envOf = (v: unknown): 'dev' | 'prod' | undefined => (v === 'dev' || v === 'prod' ? v : undefined);
 
         router.get('/apps/:repo/secrets', async (req, res) => {
           const { repo } = req.params;
@@ -636,7 +636,7 @@ export const everestoInsightsPlugin = createBackendPlugin({
         const waitForCatalog = async (credentials: any, space: string, roles: string[], user: string, present: boolean) => {
           for (let i = 0; i < 15; i++) {
             const groups = await Promise.all(roles.map(r => catalog.getEntityByRef(`group:default/${space}-${r}`, { credentials })));
-            if (groups.every(g => membersOf(g as any).includes(user) === present)) return true;
+            if (groups.every(g => membersOf(g).includes(user) === present)) return true;
             await new Promise(r => setTimeout(r, 2000));
           }
           return false;
