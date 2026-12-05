@@ -1,4 +1,4 @@
-import { appDashboard, contentTag, dashboardUid, datasourceBody, orgRoles, spaceNamespaces } from './everestoGrafana';
+import { DASHBOARD_PATH, appDashboard, contentTag, dashboardUid, datasourceBody, orgRoles, spaceNamespaces } from './everestoGrafana';
 
 const space = {
   name: 'orchid',
@@ -50,4 +50,10 @@ describe('app dashboard', () => {
     expect(contentTag('a')).not.toBe(contentTag('b'));
     expect(contentTag('a')).toMatch(/^git-[0-9a-f]{10}$/);
   });
+});
+
+describe('delete dashboard: only grafana/<name>.json', () => {
+  it.each(['grafana/dashboard.json', 'grafana/agency.json', 'grafana/my-app_v2.json'])('accepts %s', p => expect(DASHBOARD_PATH.test(p)).toBe(true));
+  it.each(['apps/dev/services.yaml', 'grafana/../argocd/argocd.yaml', 'grafana/sub/x.json', 'grafana/README.md', 'grafana/.json', 'grafana/x.json.bak'])(
+    'refuses %s', p => expect(DASHBOARD_PATH.test(p)).toBe(false));
 });

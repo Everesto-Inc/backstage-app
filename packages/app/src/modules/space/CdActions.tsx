@@ -10,6 +10,7 @@ import { ago } from './insights';
 import { useSpaceRole } from './data';
 import { useEveresto } from './api';
 import { BusyBar, BusyButton, SLOW_HINT } from './Busy';
+import { GrafanaManage } from './GrafanaTab';
 
 export type SetupStep = { n: number; env: 'once' | 'dev' | 'prod'; title: string; cmd: string; creates: string[]; explain: string };
 
@@ -194,7 +195,6 @@ export const EditDeploymentDialog = ({ repo, project, hasProd, onClose, onDelete
     ['ArgoCD', `active — dev-${repo}${hasProd ? ` / prod-${repo}` : ''}, manual sync`, true],
     ['Ansible', 'not used — excluded while ArgoCD deploys this app', false],
     ['Infisical', `always on — the app's Infisical project (${project}-${repo}-gitops; older apps: ${gitops}) → Secret ${repo} in the cluster`, true],
-    ['Grafana', `dashboard as code — ${gitops}/grafana/*.json → Grafana org ${project} (Monitoring tab; no file yet → Add dashboard there)`, true],
   ];
   const del = async () => {
     setBusy(true);
@@ -219,6 +219,15 @@ export const EditDeploymentDialog = ({ repo, project, hasProd, onClose, onDelete
                 <Typography variant="body2" color="textSecondary">{note}</Typography>
               </Box>
             ))}
+            <Box display="flex" alignItems="baseline" style={{ gap: 12, padding: '6px 0' }}>
+              <b style={{ width: 80, flexShrink: 0 }}>Grafana</b>
+              <Box flex={1}>
+                <Typography variant="body2" color="textSecondary" gutterBottom>
+                  dashboards as code — {gitops}/grafana/*.json → Grafana org {project} (shown in the Monitoring tab)
+                </Typography>
+                <GrafanaManage repo={repo} project={project} />
+              </Box>
+            </Box>
             <Box mt={3} pt={2} style={{ borderTop: '1px solid rgba(128,128,128,0.25)' }}>
               <Typography variant="subtitle2">Setup commands (control plane) — also in the Tech Docs tab of {gitops}</Typography>
               <Typography variant="caption" color="textSecondary">Re-running them is safe. Secret values are never shown. Cluster access to secrets is managed automatically (“Renew cluster access” replaces it).</Typography>

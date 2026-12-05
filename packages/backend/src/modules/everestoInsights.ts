@@ -24,7 +24,7 @@ import { builds, createDeployment, deleteDeployment, deploy, devHost, newEsoLogi
 import { configList, configSet } from './everestoConfigEnv';
 import { gh, githubToken } from './everestoActions';
 import { syncSonarAccess, syncSonarTokens } from './everestoSonarAccess';
-import { appDashboard, dashboardLink, grafanaReadme, syncGrafana } from './everestoGrafana';
+import { DASHBOARD_PATH, appDashboard, dashboardLink, deleteDashboard, grafanaReadme, syncGrafana } from './everestoGrafana';
 import { readRegistry } from './everestoRegistry';
 import { collectFacts, levelOf, scoreChecks } from './everestoScorecard';
 import { pipelineInsights } from './everestoPipeline';
@@ -526,6 +526,23 @@ export const everestoInsightsPlugin = createBackendPlugin({
             await runAccessSync(false, project).catch(e => logger.warn(`grafana import after add (${repo}): ${e}`));
             logger.info(`grafana dashboard for ${repo} added by ${who}`);
             res.json(await dashboardLink(config, token, project, repo));
+          } catch (e) { fail(res, e); }
+        });
+        // delete one dashboard (maintainers/managers): its file in git + the dashboard in the space's Grafana org
+        router.post('/apps/:repo/grafana/delete', async (req, res) => {
+          const { repo } = req.params;
+          const path = str(req.body?.path);
+          if (!validRepo(repo) || !DASHBOARD_PATH.test(path) || path.includes('..')) { res.status(400).json({ error: 'invalid repo or dashboard path (grafana/<name>.json)' }); return; }
+          try {
+            const { refs, who } = await caller(req);
+            const token = await githubToken(config, OWNER);
+            const { project } = await appInfo(token, repo);
+            if (!allowed(refs, project, [...ROLE.CREATE])) { res.status(403).json({ error: `only maintainers/managers of ${project} can delete dashboards` }); return; }
+            const out = await deleteDashboard(config, token, project, repo, path,
+              (r, message, files) => commit(token, r, `${message} (Backstage, by ${who})`, files));
+            if (!out.deleted) { res.status(404).json({ error: out.reason }); return; }
+            logger.info(`grafana dashboard ${repo}-gitops/${path} deleted by ${who}`);
+            res.json(out);
           } catch (e) { fail(res, e); }
         });
 

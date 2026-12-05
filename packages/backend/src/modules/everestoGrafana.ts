@@ -312,6 +312,30 @@ export async function dashboardLink(config: Config, token: string, space: string
   return { inGit: files.length > 0, orgId: orgId ?? null, dashboards };
 }
 
+/** Pure: a dashboard file path a user may name (grafana/<name>.json, no sub-folders, no "..") */
+export const DASHBOARD_PATH = /^grafana\/[A-Za-z0-9][A-Za-z0-9._-]{0,80}\.json$/;
+
+/**
+ * Delete one dashboard: the file in <app>-gitops (commit) AND the dashboard in the space's Grafana org — otherwise the
+ * sync (which never deletes) would leave it in Grafana. Returns what was done.
+ */
+export async function deleteDashboard(config: Config, token: string, space: string, app: string, path: string,
+  commitFn: (repo: string, message: string, files: { path: string; content: string | null }[]) => Promise<unknown>) {
+  const gitops = `${app}-gitops`;
+  const text = await readFile(token, gitops, path);
+  if (text === undefined) return { deleted: false, reason: `${gitops}/${path} does not exist` };
+  let uid = dashboardUid(app);
+  try { uid = String(JSON.parse(text).uid || uid).slice(0, 40); } catch { /* invalid JSON: still delete the file */ }
+  await commitFn(gitops, `Grafana: delete ${path}`, [{ path, content: null }]);
+  const done = [`removed ${gitops}/${path}`];
+  const orgId = await orgIdOf(config, space).catch(() => undefined);
+  if (orgId) {
+    const r = await grafanaApi(config).call('DELETE', `/api/dashboards/uid/${encodeURIComponent(uid)}`, undefined, orgId);
+    done.push(r.ok || r.status === 404 ? `removed dashboard ${uid} from Grafana org ${space}` : `Grafana: could not remove ${uid} (HTTP ${r.status}) — delete it there by hand`);
+  }
+  return { deleted: true, done };
+}
+
 /** grafana/README.md of every gitops repo: how dashboards as code work here. */
 export function grafanaReadme(app: string, space: string) {
   return `# Grafana dashboards of ${app}
