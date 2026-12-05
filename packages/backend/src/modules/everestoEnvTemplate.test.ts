@@ -90,3 +90,57 @@ describe('missingRequired', () => {
     expect(missingRequired(vars, [{ name: 'DATABASE_URL', value: 'x' }], ['REDIS_URL', 'REDIS_KEY_PREFIX'])).toEqual([]);
   });
 });
+
+// The parser was regex-based (SonarQube S5852: backtracking). The string version must give the same answers.
+describe('parseEnvExample — same results as the former regexes', () => {
+  const oldTags = (comment: string) => {
+    const m = comment.match(/^(?:(config|secret|optional)\b[\s,]*)+/i); // NOSONAR — reference implementation, test only
+    if (!m) return { tags: [] as string[], hint: comment };
+    const tags = [...new Set((m[0].match(/config|secret|optional/gi) ?? []).map(t => t.toLowerCase()))];
+    return { tags, hint: comment.slice(m[0].length).replace(/^[\s—–:\-,]+/, '').trim() };
+  };
+  const oldLine = (line: string) => {
+    const m = line.match(/^(?:export\s+)?([^=\s]+)\s*=(.*)$/); // NOSONAR — reference implementation, test only
+    if (!m) return undefined;
+    let value = m[2].trim();
+    let comment = '';
+    const quoted = value.match(/^(["'])(.*?)\1\s*(?:#\s*(.*))?$/); // NOSONAR — reference implementation, test only
+    if (quoted) {
+      value = quoted[2];
+      comment = quoted[3] ?? '';
+    } else {
+      const hash = value.search(/(^|\s)#/);
+      if (hash >= 0) {
+        comment = value.slice(hash).replace(/^\s*#\s*/, '');
+        value = value.slice(0, hash).trim();
+      }
+    }
+    return { name: m[1], value, comment: comment.trim() };
+  };
+
+  const lines = [
+    'A=1', 'A = 1', 'export A=1', 'export   A=1', 'exportA=1', 'A=', 'A', '=1', 'A B=1',
+    'A=x # config', 'A=x#notacomment', 'A=#onlycomment', 'A= # secret, optional — hint', 'A=a b c   # config: hi',
+    'A="quoted"', 'A="quo # ted"', 'A="a" # config', "A='a'#x", 'A="a"b" # c', 'A="unterminated # c', 'A="a" junk',
+    "A='it''s'", 'A=""', 'A="" # optional', 'A=x\t# tab comment', 'A=x  #  spaced  ', 'A="x"   ', 'A==2', 'A=b=c # d',
+  ];
+  const expected = (line: string) => {
+    const want = oldLine(line);
+    if (!want || !/^[A-Z][A-Z0-9_]{0,63}$/.test(want.name)) return [];
+    const tags = oldTags(want.comment);
+    return [{ example: want.value, kind: tags.tags.includes('config') ? 'config' : 'secret', hint: tags.hint }];
+  };
+  it.each(lines)('%s', line => {
+    const got = parseEnvExample(line).vars.map(v => ({ example: v.example ?? '', kind: v.kind, hint: v.hint ?? '' }));
+    expect(got).toEqual(expected(line));
+  });
+
+  const comments = ['config', 'CONFIG', 'config, optional — hint', 'secret,optional: x', 'configs', 'config_x',
+    'optional optional', '  config', 'hint only', '', 'config — ', 'secret, , optional,, -- note', 'configuration'];
+  it.each(comments)('tags of %j', c => {
+    const want = oldTags(c);
+    const got = commentTags(c);
+    expect([...got.tags].sort()).toEqual([...want.tags].sort());
+    expect(got.hint).toBe(want.hint);
+  });
+});

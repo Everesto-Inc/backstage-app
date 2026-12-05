@@ -24,7 +24,8 @@ import { OWNER, readFile } from './everestoManage';
 import { PLATFORM_REPO } from './everestoTenants';
 import { appNamespaces } from './everestoYaml';
 
-export const PROXY_URL = 'http://prom-label-proxy:8080'; // compose network on the tools VM (Ansible 04)
+// Container-to-container on the tools VM's compose network (Ansible 04), never leaves the VM: no TLS there.
+export const PROXY_URL = 'http://prom-label-proxy:8080'; // NOSONAR typescript:S5332 — internal compose network
 export const DS_UID = 'prometheus';
 const MANAGED_TAG = 'backstage';
 type Role = 'Admin' | 'Editor' | 'Viewer';
