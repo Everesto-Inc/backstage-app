@@ -41,6 +41,9 @@ export type Insights = {
     codeSmells?: number;
     hotspots?: number;
     newIssues?: number;
+    lines?: number;
+    duplication?: number;
+    debtMinutes?: number;
     url?: string;
     error?: string;
   };

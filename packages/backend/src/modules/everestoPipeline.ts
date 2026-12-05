@@ -33,10 +33,10 @@ async function sonarMeasures(config: Config, key: string) {
   if (!baseUrl || !apiKey) return undefined;
   const auth = `Basic ${Buffer.from(`${apiKey}:`).toString('base64')}`;
   const get = (path: string) => fetch(`${baseUrl}${path}`, { headers: { authorization: auth } });
-  const metrics = 'alert_status,coverage,new_coverage,bugs,vulnerabilities,code_smells,security_hotspots,new_violations,ncloc';
+  const metrics = 'alert_status,coverage,new_coverage,bugs,vulnerabilities,code_smells,security_hotspots,new_violations,ncloc,duplicated_lines_density,sqale_index';
   const res = await get(`/api/measures/component?component=${encodeURIComponent(key)}&metricKeys=${metrics}`);
-  if (res.status === 404) return { exists: false };
-  if (!res.ok) return { exists: true, error: `SonarQube HTTP ${res.status}` };
+  if (res.status === 404) return { exists: false, url: `${baseUrl}/dashboard?id=${encodeURIComponent(key)}` };
+  if (!res.ok) return { exists: true, error: sonarProblem(res.status) };
   const json: any = await res.json();
   const m: Record<string, string> = {};
   for (const x of json.component?.measures ?? []) m[x.metric] = x.value ?? x.period?.value;
@@ -53,8 +53,19 @@ async function sonarMeasures(config: Config, key: string) {
     codeSmells: m.code_smells !== undefined ? Number(m.code_smells) : undefined,
     hotspots: m.security_hotspots !== undefined ? Number(m.security_hotspots) : undefined,
     newIssues: m.new_violations !== undefined ? Number(m.new_violations) : undefined,
+    lines: m.ncloc !== undefined ? Number(m.ncloc) : undefined,
+    duplication: m.duplicated_lines_density !== undefined ? Number(m.duplicated_lines_density) : undefined,
+    debtMinutes: m.sqale_index !== undefined ? Number(m.sqale_index) : undefined,
     url: `${baseUrl}/dashboard?id=${encodeURIComponent(key)}`,
   };
+}
+
+/** Pure: why SonarQube did not answer, in words a developer can act on. */
+export function sonarProblem(status: number): string {
+  if (status === 401) return 'Backstage cannot sign in to SonarQube (token expired or revoked) — tell the platform team.';
+  if (status === 403) return "Backstage's SonarQube user may not read this project (private project without Browse for it) — tell the platform team.";
+  if (status >= 500) return 'SonarQube is having problems right now — try again in a few minutes.';
+  return `SonarQube answered HTTP ${status} — try again; if it stays, tell the platform team.`;
 }
 
 /** Pure: why GitHub did not answer for a repo, in words a developer can act on (undefined = fine). */

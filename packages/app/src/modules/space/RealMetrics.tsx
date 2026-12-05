@@ -315,6 +315,47 @@ export const RealSecurityTab = ({ entity }: { entity: Entity }) => {
   );
 };
 
+/** Application → Quality tab: SonarQube measures of main, or the reason there are none (never an empty card). */
+export const RealQualityTab = ({ entity }: { entity: Entity }) => {
+  const { value: d, loading, error } = useInsights(entity);
+  if (loading) return <Muted>Loading…</Muted>;
+  const s = d?.sonar;
+  const key = entity.metadata.annotations?.['sonarqube.org/project-key'];
+  const open = s?.url && <Link href={s.url} target="_blank" rel="noopener">Open in SonarQube</Link>;
+  const note = (title: string, text: ReactNode) => (
+    <Box p={2} borderRadius={12} style={{ border: '1px dashed rgba(128,128,128,0.4)' }}>
+      <Typography variant="subtitle2" gutterBottom>{title}</Typography>
+      <Typography variant="body2" color="textSecondary">{text}</Typography>
+    </Box>
+  );
+  if (error || !s) return note('SonarQube data unavailable', error ? String(error.message ?? error) : 'Backstage got no answer about SonarQube for this application — try again in a minute.');
+  if (s.error) return note('SonarQube did not answer', <>{s.error} {open}</>);
+  if (!s.exists) {
+    return note(`SonarQube project ${key} not found`, <>It is created by the first CI run on main with the SonarQube step — run a build
+      (pipeline card → <b>Run build</b>). If builds already ran, check the <b>SonarQube</b> step in the last run's log. {open}</>);
+  }
+  if (!s.analysed) return note('Not analysed yet', <>The project exists but no analysis has finished — the next CI run on main fills this tab. {open}</>);
+  const num = (n?: number) => (n === undefined ? '—' : n);
+  const pctv = (n?: number) => (n === undefined ? '—' : `${n.toFixed(1)} %`);
+  const debt = s.debtMinutes === undefined ? '—' : s.debtMinutes >= 480 ? `${Math.round(s.debtMinutes / 480)} d` : s.debtMinutes >= 60 ? `${Math.round(s.debtMinutes / 60)} h` : `${s.debtMinutes} min`;
+  return (
+    <Grid container spacing={2}>
+      <Grid item xs={12} md={4}>
+        <StatTile label="Quality gate" value={choose([[s.gate === 'OK', () => <Good>Passed</Good>], [s.gate === 'ERROR', () => <Bad>Failed</Bad>]], () => <Muted>no gate</Muted>)}
+          delta={<>{s.lastAnalysis ? `analysed ${ago(s.lastAnalysis)}` : ''} · {open}</>} />
+      </Grid>
+      <Grid item xs={12} md={4}><StatTile label="Coverage · overall" value={pctv(s.coverage)} delta={s.newCoverage !== undefined ? `new code: ${s.newCoverage.toFixed(1)} %` : undefined} /></Grid>
+      <Grid item xs={12} md={4}><StatTile label="New issues · new code" value={num(s.newIssues)} delta={s.lines !== undefined ? `${s.lines.toLocaleString()} lines of code` : undefined} /></Grid>
+      <Grid item xs={6} md={2}><StatTile label="Bugs" value={num(s.bugs)} /></Grid>
+      <Grid item xs={6} md={2}><StatTile label="Vulnerabilities" value={num(s.vulnerabilities)} /></Grid>
+      <Grid item xs={6} md={2}><StatTile label="Hotspots to review" value={num(s.hotspots)} /></Grid>
+      <Grid item xs={6} md={2}><StatTile label="Code smells" value={num(s.codeSmells)} /></Grid>
+      <Grid item xs={6} md={2}><StatTile label="Duplication" value={pctv(s.duplication)} /></Grid>
+      <Grid item xs={6} md={2}><StatTile label="Technical debt" value={debt} /></Grid>
+    </Grid>
+  );
+};
+
 /** Application → Code tab (real): repo facts, open pull requests, languages, latest commits on main. */
 export const RealCodeTab = ({ entity }: { entity: Entity }) => {
   const { value: d, loading } = useInsights(entity);

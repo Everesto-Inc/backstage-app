@@ -14,6 +14,9 @@
  * People are matched by GitHub login (SonarQube "Log in with GitHub"); someone who never logged in to SonarQube
  * yet is skipped with a note and picked up on the next run. SonarQube's own GitHub team sync must stay OFF.
  * Only the groups and projects above are touched — local accounts (admin) and platform projects are left alone.
+ *
+ * bot         the token's own user (backstage-bot) gets Browse on every project: a global "Administer System" does NOT
+ *             let it read PRIVATE projects, and Backstage's Quality / pipeline cards read measures with that token.
  */
 import { Config } from '@backstage/config';
 import { sonarApi } from './everestoActions';
@@ -70,6 +73,21 @@ export async function syncSonarAccess(config: Config, spaces: Space[], dryRun: b
   for (const u of (users.json?.users ?? []) as any[]) {
     if (u.externalProvider === 'github' && u.externalLogin) byGithub.set(String(u.externalLogin).toLowerCase(), { id: u.id, login: u.login });
   }
+  // the token's own user — must keep Browse on every private project (Quality tab, pipeline card)
+  const me = await call('GET', '/api/users/current');
+  const botLogin: string | undefined = me.ok ? me.json?.login : undefined;
+  if (!botLogin) out.warnings.push('SonarQube: cannot tell which user the token belongs to — Backstage may not read private projects');
+  const botBrowse = async (key: string, perms: string[]) => {
+    if (botLogin && !perms.includes('user')) {
+      await act(`${key}: give ${botLogin} Browse (Backstage reads its measures)`, () => api.post('/api/permissions/add_user', { projectKey: key, login: botLogin, permission: 'user' }));
+    }
+  };
+  const userPerms = async (key: string): Promise<string[]> => {
+    if (!botLogin) return [];
+    const r = await call('GET', `/api/permissions/users?projectKey=${encodeURIComponent(key)}&q=${encodeURIComponent(botLogin)}&ps=20`);
+    return ((r.json?.users ?? []) as any[]).find(u => u.login === botLogin)?.permissions ?? [];
+  };
+
   if (!byGithub.size) out.warnings.push('SonarQube: nobody has logged in with GitHub yet (or GitHub login is not enabled) — memberships follow after the first login');
 
   const groupId = async (name: string, create: boolean): Promise<string | undefined> => {
@@ -129,6 +147,7 @@ export async function syncSonarAccess(config: Config, spaces: Space[], dryRun: b
       const p = ((proj.json?.components ?? []) as any[])[0];
       if (!p) { out.warnings.push(`SonarQube: project ${key} (${space.name}) does not exist yet — created by its first CI run`); continue; }
       if (p.visibility !== 'private') await act(`make ${key} private`, () => api.post('/api/projects/update_visibility', { project: key, visibility: 'private' }));
+      await botBrowse(key, await userPerms(key));
       const perms = await call('GET', `/api/permissions/groups?projectKey=${encodeURIComponent(key)}&ps=100`);
       const have = Object.fromEntries(((perms.json?.groups ?? []) as any[]).map(g => [g.name, (g.permissions ?? []) as string[]]));
       // owner (sonar-administrators) always has full rights — a private project must stay visible to the platform team
@@ -160,6 +179,7 @@ export async function syncSonarAccess(config: Config, spaces: Space[], dryRun: b
   for (const p of (all.json?.components ?? []) as any[]) {
     if (inSpaces.has(p.key)) continue;
     if (p.visibility !== 'private') await act(`make ${p.key} private (no DevOps Space → owner only)`, () => api.post('/api/projects/update_visibility', { project: p.key, visibility: 'private' }));
+    await botBrowse(p.key, await userPerms(p.key));
     const perms = await call('GET', `/api/permissions/groups?projectKey=${encodeURIComponent(p.key)}&ps=100`);
     const admins = ((perms.json?.groups ?? []) as any[]).find(g => g.name === 'sonar-administrators')?.permissions ?? [];
     for (const perm of ADMIN.filter(x => !(admins as string[]).includes(x))) {

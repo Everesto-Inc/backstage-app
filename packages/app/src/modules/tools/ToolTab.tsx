@@ -2,11 +2,9 @@ import { useEntity } from '@backstage/plugin-catalog-react';
 import { InfoCard } from '@backstage/core-components';
 import { Box, Typography } from '@material-ui/core';
 import LinkIcon from '@material-ui/icons/Link';
-import { compatWrapper } from '@backstage/core-compat-api';
-import { SonarQubeCard } from '@backstage-community/plugin-sonarqube';
 import { TOOLS, Tool, toolState } from './tools';
 import { ToolLogo } from './ToolLogo';
-import { RealCiTab, RealCodeTab, RealImageTab } from '../space/RealMetrics';
+import { RealCiTab, RealCodeTab, RealImageTab, RealQualityTab } from '../space/RealMetrics';
 import { SecretsTab } from '../space/SecretsTab';
 import { ClusterTab } from '../space/ClusterTab';
 
@@ -41,7 +39,8 @@ export const makeToolTab = (toolId: string) => () => {
     return <Typography variant="body2" color="textSecondary">Ansible is not used — ArgoCD deploys this app (one deployment tool per app).</Typography>;
   }
   if (toolState(entity, tool).kind === 'missing') return <NotAdded tool={tool} />;
-  if (toolId === 'quality') return compatWrapper(<SonarQubeCard />);
+  // own view, not the community SonarQubeCard: that card swallows every error (no access, not found) into an empty body
+  if (toolId === 'quality') return <RealQualityTab entity={entity} />;
   if (toolId === 'ci') return <RealCiTab entity={entity} />;
   if (toolId === 'code') return <RealCodeTab entity={entity} />;
   if (toolId === 'registry') return <RealImageTab entity={entity} />;

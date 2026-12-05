@@ -1,5 +1,5 @@
 import { Raw, explainStatus } from './everestoStatus';
-import { githubProblem } from './everestoPipeline';
+import { githubProblem, sonarProblem } from './everestoPipeline';
 
 const base: Raw = {
   env: 'dev', repo: 'python-backend', namespace: 'dev-python', clusterReadable: true, gitConfigured: true,
@@ -105,5 +105,14 @@ describe('explainStatus guardrails', () => {
   it('pod security → says so', () => {
     const s = explainStatus({ ...base2, events: ['FailedCreate: violates PodSecurity "baseline:latest": host namespaces'] }).find(x => x.id === 'run')!;
     expect(s.detail).toContain('pod security');
+  });
+});
+
+describe('sonarProblem', () => {
+  it('names the cause in plain words', () => {
+    expect(sonarProblem(401)).toMatch(/cannot sign in/);
+    expect(sonarProblem(403)).toMatch(/may not read this project/);
+    expect(sonarProblem(503)).toMatch(/having problems/);
+    expect(sonarProblem(418)).toMatch(/HTTP 418/);
   });
 });
