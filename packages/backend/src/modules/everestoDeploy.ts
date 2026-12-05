@@ -112,7 +112,7 @@ export async function createDeployment(config: Config, repo: string, d: Deployme
   });
   await commit(token, gitops, `CD for ${repo}: apps/dev (Backstage, by ${who})`, [
     { path: 'apps/dev/kustomization.yaml', content: kustomization(image, last.tag, nsKey, 'dev', d.publicUrl !== false) },
-    ...(d.publicUrl !== false ? [{ path: 'apps/dev/ingress.yaml', content: ingress(repo) }] : []),
+    ...(d.publicUrl === false ? [] : [{ path: 'apps/dev/ingress.yaml', content: ingress(repo) }]),
     { path: 'apps/dev/deployment.yaml', content: deployment(repo, image, project, 'dev', d) },
     { path: 'apps/dev/service.yaml', content: service(repo, d.port) },
     { path: 'apps/dev/externalsecret.yaml', content: externalSecret(repo, project, 'dev') },
@@ -123,16 +123,16 @@ export async function createDeployment(config: Config, repo: string, d: Deployme
     // Grafana dashboard as code: the access sync imports it into org <space> (edit it here, not in Grafana)
     // the folder always exists (README: how to add dashboards); the standard dashboard when the checkbox is on
     { path: 'grafana/README.md', content: grafanaReadme(repo, project) },
-    ...(d.grafana !== false ? [{ path: 'grafana/dashboard.json', content: `${JSON.stringify(appDashboard(repo, nsKey), null, 2)}\n` }] : []),
+    ...(d.grafana === false ? [] : [{ path: 'grafana/dashboard.json', content: `${JSON.stringify(appDashboard(repo, nsKey), null, 2)}\n` }]),
     { path: 'mkdocs.yml', content: mkdocs(repo) },
     { path: 'README.md', content: `# ${gitops}\n\nRunbook: docs/index.md (Tech Docs tab in Backstage).\n\nCD of [${repo}](https://github.com/${OWNER}/${repo}) (project **${project}**), managed by Backstage.\n\n- **dev** (\`apps/dev\`, ns \`${ns(project, 'dev')}\`): Backstage "Deploy" sets the image tag → Sync in ArgoCD.\n- **prod** (\`apps/prod\`, ns \`${ns(project, 'prod')}\`): created by the first "Promote to prod" (PR) → Sync in ArgoCD.\n- Secrets: Infisical project \`${inf.project}\` (dev / prod), via ESO. Never in this repo.\n` },
   ]);
-  done.push(`repo ${OWNER}/${gitops} (apps/dev, image ${last.tag})${d.publicUrl !== false ? ` — URL https://${devHost(repo)} after Sync` : ''}`);
+  done.push(`repo ${OWNER}/${gitops} (apps/dev, image ${last.tag})${d.publicUrl === false ? '' : ` — URL https://${devHost(repo)} after Sync`}`);
 
   // 3. catalog: Resource <repo>-gitops next to the CI component
   await commit(token, repo, `cd: ${gitops} (Backstage, by ${who})`, [{
     path: 'catalog-info.yaml',
-    content: `${info.trimEnd()}\n---\napiVersion: backstage.io/v1alpha1\nkind: Resource\nmetadata:\n  name: ${gitops}\n  description: CD of ${repo} — ArgoCD dev-${repo} (manual sync), prod via Promote\n  annotations:\n    github.com/project-slug: ${OWNER}/${gitops}\n    argocd/app-name: dev-${repo}\n    everesto.live/namespace: ${nsKey}\n${d.publicUrl !== false ? `    everesto.live/url-dev: https://${devHost(repo)}\n` : ''}${redis ? `    everesto.live/redis: ${redis.user}\n` : ''}    backstage.io/techdocs-ref: url:https://github.com/${OWNER}/${gitops}/tree/main\nspec:\n  type: gitops\n  owner: ${project}\n  system: ${project}\n  dependsOn: [component:default/${repo}]\n`,
+    content: `${info.trimEnd()}\n---\napiVersion: backstage.io/v1alpha1\nkind: Resource\nmetadata:\n  name: ${gitops}\n  description: CD of ${repo} — ArgoCD dev-${repo} (manual sync), prod via Promote\n  annotations:\n    github.com/project-slug: ${OWNER}/${gitops}\n    argocd/app-name: dev-${repo}\n    everesto.live/namespace: ${nsKey}\n${d.publicUrl === false ? '' : `    everesto.live/url-dev: https://${devHost(repo)}\n`}${redis ? `    everesto.live/redis: ${redis.user}\n` : ''}    backstage.io/techdocs-ref: url:https://github.com/${OWNER}/${gitops}/tree/main\nspec:\n  type: gitops\n  owner: ${project}\n  system: ${project}\n  dependsOn: [component:default/${repo}]\n`,
   }]);
   done.push('catalog entry (CD card on the Pipelines page)');
   if (d.grafana !== false) done.push(`Grafana dashboard ${gitops}/grafana/dashboard.json — imported into Grafana org ${project} by the next access sync (≤ 30 min)`);
@@ -214,18 +214,18 @@ export async function promote(config: Config, repo: string, refs: string[], who:
 
   const sync = `sudo kubectl -n argocd patch application prod-${repo} --type merge -p '{"operation":{"sync":{}}}'`;
   const check = `sudo kubectl -n ${ns(nsKey, 'prod')} get pods,externalsecret,secret`;
-  if (!prod) {
+  if (prod) {
+    commands.push(
+      { title: '1. Merge the pull request on GitHub (link above)', cmd: '# GitHub → Merge pull request' },
+      { title: `2. Sync prod-${repo} (or ArgoCD UI → Sync)`, cmd: sync },
+      { title: '3. Check (after ~30 s)', cmd: check },
+    );
+  } else {
     commands.push(
       { title: '1. Merge the pull request on GitHub (link above)', cmd: '# GitHub → Merge pull request' },
       { title: `2. Set the real prod secrets: Backstage → ${gitops} → Secrets → prod (they are CHANGE_ME)`, cmd: '# Backstage → Secrets tab → prod' },
       { title: `3. ArgoCD app prod-${repo} appears by itself (~3 min after this promote) → Sync — creates Deployment, Service, ExternalSecret in ${ns(nsKey, 'prod')} (the namespace + its limits come from the platform)`, cmd: sync },
       { title: '4. Check (after ~30 s)', cmd: check },
-    );
-  } else {
-    commands.push(
-      { title: '1. Merge the pull request on GitHub (link above)', cmd: '# GitHub → Merge pull request' },
-      { title: `2. Sync prod-${repo} (or ArgoCD UI → Sync)`, cmd: sync },
-      { title: '3. Check (after ~30 s)', cmd: check },
     );
   }
 

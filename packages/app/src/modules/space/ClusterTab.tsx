@@ -165,11 +165,7 @@ export const ClusterTab = ({ entity }: { entity: Entity }) => {
             <Grid item xs={12} key={env}>
               <Box {...box}>
                 <Typography variant="h6">{env} · ns {nsOf(entity, env)}</Typography>
-                {!argo?.exists ? (
-                  <Typography variant="body2" color="textSecondary">
-                    ArgoCD app {env}-{repo} not created yet{env === 'prod' ? ' — first Promote to prod, then the setup commands (Secrets tab)' : ''}.
-                  </Typography>
-                ) : (
+                {argo?.exists ? (
                   <>
                     <Grid container spacing={2} style={{ marginTop: 4 }}>
                       <Grid item xs={12} md={3}>
@@ -220,6 +216,10 @@ export const ClusterTab = ({ entity }: { entity: Entity }) => {
                       </>
                     )}
                   </>
+                ) : (
+                  <Typography variant="body2" color="textSecondary">
+                    ArgoCD app {env}-{repo} not created yet{env === 'prod' ? ' — first Promote to prod, then the setup commands (Secrets tab)' : ''}.
+                  </Typography>
                 )}
               </Box>
             </Grid>

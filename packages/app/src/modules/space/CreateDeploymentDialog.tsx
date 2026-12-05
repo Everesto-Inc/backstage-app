@@ -188,7 +188,7 @@ export const CreateDeploymentDialog = ({ project, apps, open, onClose }: {
             <Grid container spacing={2} style={{ marginTop: 8 }}>
               <Grid item xs={12}>
                 <TextField fullWidth size="small" variant="outlined" label="Namespace (short name)" value={nsKey} placeholder={repo.split('-')[0] || 'python'}
-                  onChange={e => setNsKey(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ''))}
+                  onChange={e => setNsKey(e.target.value.toLowerCase().replaceAll(/[^a-z0-9-]/g, ''))}
                   error={!!key && (!/^[a-z0-9]([a-z0-9-]{0,40}[a-z0-9])?$/.test(key) || /^(dev|prod)-/.test(key))}
                   helperText={/^(dev|prod)-/.test(key)
                     ? `leave out "${key.split('-')[0]}-" — it is added automatically (now: dev-${key})`

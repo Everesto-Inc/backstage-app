@@ -19,7 +19,7 @@ import { STATUS } from '../tools/charts';
  *               project's Infisical (write-only, never shown again, never stored by Backstage).
  */
 // design preview (tab hidden): which tenant-licensed tools a space has connected
-const CONNECTED_PROJECT_TOOLS = ['deps'];
+const CONNECTED_PROJECT_TOOLS = new Set(['deps']);
 
 const useStyles = makeStyles(theme => ({
   list: { border: `1px solid ${theme.palette.divider}`, borderRadius: 14, background: theme.palette.background.paper },
@@ -46,7 +46,7 @@ export const ProjectConnections = () => {
       <Typography variant="body2" color="textSecondary" paragraph>{hint}</Typography>
       <div className={classes.list}>
         {TOOLS.filter(t => t.connection === level).map(t => {
-          const connected = level !== 'project' || CONNECTED_PROJECT_TOOLS.includes(t.id);
+          const connected = level !== 'project' || CONNECTED_PROJECT_TOOLS.has(t.id);
           return (
             <div key={t.id} className={classes.row}>
               <ToolLogo tool={t} />

@@ -69,10 +69,10 @@ export function explainStatus(r: Raw): Step[] {
   }
 
   // 2 ArgoCD app
-  if (!r.argo?.exists) {
+  if (r.argo?.exists) {steps.push({ id: 'argo', title: 'ArgoCD app', state: 'ok', detail: app });} else {
     steps.push({ id: 'argo', title: 'ArgoCD app', state: 'wait', detail: `ArgoCD app ${app} is not created yet. The platform creates it automatically from git.`,
       etaSec: ARGO_POLL, fix: { text: 'Still missing after 5 minutes? Tell the platform team (root app platform-tenants).' } });
-  } else steps.push({ id: 'argo', title: 'ArgoCD app', state: 'ok', detail: app });
+  }
 
   // 3 cluster access (the app's Infisical login)
   if (r.access === undefined) steps.push({ id: 'access', title: 'Cluster access to secrets', state: 'unknown', detail: 'Not readable — platform must apply backstage-k8s-readonly.yaml once.' });
@@ -96,10 +96,10 @@ export function explainStatus(r: Raw): Step[] {
     if (r.argo.lastSyncPhase === 'Failed' || r.argo.lastSyncPhase === 'Error') {
       steps.push({ id: 'sync', title: 'Synced to the cluster', state: 'fail', detail: `Last sync failed: ${r.argo.lastSyncMessage ?? 'no message'}`,
         fix: { text: 'Fix the cause above, then Sync again in ArgoCD.', action: 'argocd-sync', url: argoUrl(app) } });
-    } else if (r.argo.sync !== 'Synced') {
+    } else if (r.argo.sync === 'Synced') {steps.push({ id: 'sync', title: 'Synced to the cluster', state: 'ok', detail: `revision ${r.argo.revision ?? '?'}` });} else {
       steps.push({ id: 'sync', title: 'Synced to the cluster', state: 'wait', detail: 'Changes are waiting in git. Every sync is manual (on purpose).',
         fix: { text: `Open ${app} in ArgoCD → Sync.`, action: 'argocd-sync', url: argoUrl(app) } });
-    } else steps.push({ id: 'sync', title: 'Synced to the cluster', state: 'ok', detail: `revision ${r.argo.revision ?? '?'}` });
+    }
   } else steps.push({ id: 'sync', title: 'Synced to the cluster', state: 'off', detail: 'After the ArgoCD app exists.' });
 
   // 6 app secrets
@@ -136,7 +136,7 @@ export function explainStatus(r: Raw): Step[] {
   // 8 reachable
   if (r.url) {
     const up = r.url.status !== undefined && r.url.status < 500;
-    const running = steps[steps.length - 1].state === 'ok';
+    const running = steps.at(-1).state === 'ok';
     steps.push(up
       ? { id: 'url', title: 'Reachable', state: 'ok', detail: `https://${r.url.host} → HTTP ${r.url.status}` }
       : { id: 'url', title: 'Reachable', state: running ? 'fail' : 'off', detail: running ? `https://${r.url.host} does not answer (${r.url.error ?? `HTTP ${r.url.status}`}).` : 'After the app runs.',

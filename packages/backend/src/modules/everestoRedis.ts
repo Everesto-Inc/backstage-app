@@ -16,8 +16,8 @@
  *   redis.appHost   host:port the apps connect to              (default: host of adminUrl)
  * Until redis.adminUrl is set, the switch is refused with a clear message (like Infisical).
  */
-import { randomBytes } from 'crypto';
-import { connect } from 'net';
+import { randomBytes } from 'node:crypto';
+import { connect } from 'node:net';
 import { Config } from '@backstage/config';
 import { err } from './everestoCommon';
 

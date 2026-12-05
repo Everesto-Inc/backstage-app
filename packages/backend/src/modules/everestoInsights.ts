@@ -605,12 +605,12 @@ export const everestoInsightsPlugin = createBackendPlugin({
             // "Apply" needed. Only once the catalog shows the change: a sync on stale data would undo it.
             const user = (out as any).user ?? login.toLowerCase();
             const visible = await waitForCatalog(credentials, space, roles, user, !remove);
-            if (!visible) {
-              out.warn.push('access (GitHub teams, ArgoCD, SonarQube) is applied by the automatic sync within 30 minutes — the catalog was not updated yet');
-            } else {
+            if (visible) {
               const acc = await runAccessSync(false, space).catch(e => ({ actions: [] as string[], warnings: [`access sync failed: ${e}`] }));
               out.done.push(...(acc.actions.length ? acc.actions.map(a => `access: ${a}`) : ['access: GitHub, ArgoCD and SonarQube already match']));
               out.warn.push(...acc.warnings);
+            } else {
+              out.warn.push('access (GitHub teams, ArgoCD, SonarQube) is applied by the automatic sync within 30 minutes — the catalog was not updated yet');
             }
             logger.info(`members of ${space} (${roles.join(',')}) ${remove ? '-' : '+'} ${login} by ${who}: ${out.done.join(', ')}`);
             notify([`user:default/${login.toLowerCase()}`], remove

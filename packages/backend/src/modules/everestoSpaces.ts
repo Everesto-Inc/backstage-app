@@ -31,12 +31,12 @@ export const FLOWERS = [
 
 /** a-z start, a-z0-9- , 2–24 chars: leaves room for <space>-maintainers (GitHub team) within 63. */
 export const SPACE_NAME = /^[a-z][a-z0-9-]{0,22}[a-z0-9]$/;
-const RESERVED = ['platform', 'backstage', 'loop', 'argocd', 'default', 'system', 'admin', 'admins', 'everesto'];
+const RESERVED = new Set(['platform', 'backstage', 'loop', 'argocd', 'default', 'system', 'admin', 'admins', 'everesto']);
 
 /** Pure: why a name can't be used (undefined = fine). */
 export function spaceNameProblem(name: string, taken: string[]): string | undefined {
   if (!SPACE_NAME.test(name)) return 'Use 2–24 characters: lowercase letters, digits and "-", starting with a letter (e.g. lotus).';
-  if (RESERVED.includes(name)) return `"${name}" is reserved by the platform — choose another name.`;
+  if (RESERVED.has(name)) return `"${name}" is reserved by the platform — choose another name.`;
   if (taken.includes(name)) return `"${name}" is already used — choose another name.`;
   return undefined;
 }

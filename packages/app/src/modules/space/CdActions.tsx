@@ -237,9 +237,7 @@ export const EditDeploymentDialog = ({ repo, project, hasProd, onClose, onDelete
                 <Typography variant="caption" color="textSecondary">replaces the cluster's login for this app's secrets — applied automatically within 5 min</Typography>
               </Box>
               {esoCmd && (
-                <>
-                  <CmdBox title="✓ Renewed — the cluster picks it up within 5 minutes (nothing to run). Follow it in the CD tab → Status." cmd={esoCmd} />
-                </>
+                <CmdBox title="✓ Renewed — the cluster picks it up within 5 minutes (nothing to run). Follow it in the CD tab → Status." cmd={esoCmd} />
               )}
             </Box>
             {roles.maintainer ? (

@@ -117,7 +117,7 @@ const DESKTOP = '(min-width: 76.25em)';
  * and never taller than the space down to the page footer.
  */
 export function placeSidebars(root: ShadowRoot) {
-  if (!window.matchMedia(DESKTOP).matches) return;
+  if (!globalThis.matchMedia(DESKTOP).matches) return;
   const main = root.querySelector<HTMLElement>('.md-main');
   if (!main) return;
   const top = Math.max(main.getBoundingClientRect().top, 0);
@@ -151,13 +151,13 @@ export const EverestoDocsStyle = () => {
     window.addEventListener('scroll', place, true);
     window.addEventListener('resize', place);
     place();
-    const settle = window.setTimeout(place, 500); // once the docs' CSS has loaded
+    const settle = globalThis.setTimeout(place, 500); // once the docs' CSS has loaded
     return () => {
       observer.disconnect();
       window.removeEventListener('scroll', place, true);
       window.removeEventListener('resize', place);
       cancelAnimationFrame(frame);
-      window.clearTimeout(settle);
+      globalThis.clearTimeout(settle);
     };
   }, [root]);
   return null;

@@ -62,7 +62,7 @@ export const CreateSpaceDialog = ({ entity, entityTitle, open, onClose, onCreate
         {!done && sugg.value?.canCreate && (
           <>
             <TextField fullWidth variant="outlined" margin="dense" label="Space name (a flower)" value={name}
-              onChange={e => setName(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ''))}
+              onChange={e => setName(e.target.value.toLowerCase().replaceAll(/[^a-z0-9-]/g, ''))}
               error={!!formatProblem} helperText={formatProblem ?? takenHint ?? (name ? `Shown as “DevOps Space – ${name.split('-').map(w => w[0]?.toUpperCase() + w.slice(1)).join(' ')}”` : 'Pick a suggestion or type your own')} />
             <Box display="flex" flexWrap="wrap" mt={1} style={{ gap: 6 }}>
               {shown.map(f => <Chip key={f} label={f} size="small" color={f === name ? 'primary' : 'default'} onClick={() => setName(f)} />)}

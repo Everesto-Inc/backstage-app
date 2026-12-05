@@ -115,7 +115,7 @@ export const SpaceScorecards = () => {
             {apps.map(a => (
               <tr key={a.repo}>
                 <td style={{ ...cell, textAlign: 'left' }}>
-                  <EntityRefLink entityRef={{ kind: 'component', namespace: 'default', name: a.repo } as unknown as Entity}>{a.repo}</EntityRefLink>
+                  <EntityRefLink entityRef={{ kind: 'component', namespace: 'default', name: a.repo }}>{a.repo}</EntityRefLink>
                 </td>
                 <td style={cell}>{a.error ? <span style={{ color: STATUS.critical }}>error</span> : <LevelBadge level={a.level} />}</td>
                 {ids.map(id => {

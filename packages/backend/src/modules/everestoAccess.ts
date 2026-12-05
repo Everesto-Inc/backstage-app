@@ -225,10 +225,7 @@ export async function syncGithubAccess(config: Config, spaces: Space[], dryRun: 
       if (!list.ok) { report.warnings.push(`${repo}: cannot read rulesets (HTTP ${list.status})`); continue; }
       const existing = ((list.json ?? []) as any[]).find(r => r.name === RULESET);
       const want = rulesetBody(appId);
-      if (!existing) {
-        await act(`protect main of ${repo} (PR + 1 approval, code owners, no force-push, no deletion)`,
-          () => gh(token, 'POST', `/repos/${OWNER}/${repo}/rulesets`, want));
-      } else {
+      if (existing) {
         const cur = await gh(token, 'GET', `/repos/${OWNER}/${repo}/rulesets/${existing.id}`);
         const pr = ((cur.json?.rules ?? []) as any[]).find(r => r.type === 'pull_request')?.parameters ?? {};
         const wantPr = (want.rules.find(r => r.type === 'pull_request') as any).parameters;
@@ -236,6 +233,9 @@ export async function syncGithubAccess(config: Config, spaces: Space[], dryRun: 
           await act(`update main protection of ${repo} (1 approval, code owners, stale approvals dismissed)`,
             () => gh(token, 'PUT', `/repos/${OWNER}/${repo}/rulesets/${existing.id}`, want));
         }
+      } else {
+        await act(`protect main of ${repo} (PR + 1 approval, code owners, no force-push, no deletion)`,
+          () => gh(token, 'POST', `/repos/${OWNER}/${repo}/rulesets`, want));
       }
       // CODEOWNERS: who must approve which paths (written by the GitHub App — it bypasses the ruleset)
       const kind = space.gitopsRepos.includes(repo) ? 'gitops' : 'ci';

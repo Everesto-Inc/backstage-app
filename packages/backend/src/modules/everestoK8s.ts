@@ -252,21 +252,21 @@ export async function workloads(namespace: string, repo: string) {
   const jobs = scheduledJobs(mergeByName(cronA, cronB)?.items ?? [], mergeByName(jobsA, jobsB)?.items ?? [],
     (allPods?.items ?? []).filter(isJobPod));
   if (!deps && !pods) return { readable: false, namespace };
-  const podNames = new Set(((pods?.items ?? []) as any[]).map(p => p.metadata.name));
-  const depNames = ((deps?.items ?? []) as any[]).map(d => String(d.metadata.name));
+  const podNames = new Set(((pods?.items ?? [])).map(p => p.metadata.name));
+  const depNames = ((deps?.items ?? [])).map(d => String(d.metadata.name));
   return {
     readable: true,
     namespace,
     cronJobs: jobs.cronJobs,
     oneOffJobs: jobs.oneOffJobs,
-    deployments: ((deps?.items ?? []) as any[]).map(d => ({
+    deployments: ((deps?.items ?? [])).map(d => ({
       name: d.metadata.name,
       replicas: d.spec?.replicas ?? 0,
       ready: d.status?.readyReplicas ?? 0,
       image: d.spec?.template?.spec?.containers?.[0]?.image,
       updatedAgeSec: age(d.status?.conditions?.find((c: any) => c.type === 'Progressing')?.lastUpdateTime),
     })),
-    pods: ((pods?.items ?? []) as any[]).map(p => {
+    pods: ((pods?.items ?? [])).map(p => {
       const cs = p.status?.containerStatuses?.[0];
       const waiting = cs?.state?.waiting?.reason;
       const terminated = cs?.lastState?.terminated?.reason;

@@ -15,7 +15,7 @@ export async function infisical(config: Config) {
   }
   const login = await (await fetch(`${url}/api/v1/auth/universal-auth/login`, {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ clientId, clientSecret }),
-  })).json() as any;
+  })).json();
   if (!login.accessToken) throw err(502, 'Infisical: login of backstage-platform failed — nothing was created');
   const api = async (method: string, path: string, body?: unknown) => {
     const res = await fetch(`${url}${path}`, {

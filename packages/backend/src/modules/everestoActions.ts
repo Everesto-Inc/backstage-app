@@ -153,11 +153,11 @@ function requireSpaceMember(entityOf: (space: string) => Promise<string>) {
     },
     async handler(ctx) {
       const space = ctx.input.project.replace(/^system:(default\/)?/, '');
-      const groups = (ctx.user?.entity?.relations ?? []).filter(r => r.type === 'memberOf').map(r => r.targetRef);
+      const groups = new Set((ctx.user?.entity?.relations ?? []).filter(r => r.type === 'memberOf').map(r => r.targetRef));
       const entity = await entityOf(space);
-      const ok = groups.includes('group:default/platform-team')
-        || (entity !== '' && groups.includes(`group:default/${entity}-admins`)) // entity admin = maintainer of all its spaces
-        || ctx.input.roles.some(role => groups.includes(`group:default/${space}-${role}`));
+      const ok = groups.has('group:default/platform-team')
+        || (entity !== '' && groups.has(`group:default/${entity}-admins`)) // entity admin = maintainer of all its spaces
+        || ctx.input.roles.some(role => groups.has(`group:default/${space}-${role}`));
       if (!ok) {
         throw new Error(`${ctx.user?.ref ?? 'you'} is not ${ctx.input.roles.join('/')} of space ${space} — ask an owner of ${space}`);
       }
@@ -190,10 +190,10 @@ function registerApp(config: Config, entityOf: (space: string) => Promise<string
       const space = ctx.input.project.replace(/^system:(default\/)?/, '');
       const { repo } = parseRepoUrl(ctx.input.repoUrl);
       // same membership rule as everesto:space:require-member (checked again: this action writes platform data)
-      const groups = (ctx.user?.entity?.relations ?? []).filter(r => r.type === 'memberOf').map(r => r.targetRef);
+      const groups = new Set((ctx.user?.entity?.relations ?? []).filter(r => r.type === 'memberOf').map(r => r.targetRef));
       const entity = await entityOf(space);
-      const ok = groups.includes('group:default/platform-team') || (entity !== '' && groups.includes(`group:default/${entity}-admins`))
-        || ['managers', 'maintainers', 'developers'].some(r => groups.includes(`group:default/${space}-${r}`));
+      const ok = groups.has('group:default/platform-team') || (entity !== '' && groups.has(`group:default/${entity}-admins`))
+        || ['managers', 'maintainers', 'developers'].some(r => groups.has(`group:default/${space}-${r}`));
       if (!ok) throw new Error(`${ctx.user?.ref ?? 'you'} is not a member of space ${space}`);
       const token = await githubToken(config, OWNER_ORG);
       await registerAppInRegistry(token, repo, space, (ctx.user?.ref ?? 'scaffolder').replace(/^user:default\//, ''));

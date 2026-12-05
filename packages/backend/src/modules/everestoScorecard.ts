@@ -94,8 +94,8 @@ export function scoreChecks(f: Facts): Check[] {
   let loopState: CheckState = 'na';
   if (ci) {
     if (!f.loopUsed) loopState = 'fail';
-    else if (!f.loopLatest) loopState = 'unknown';
-    else loopState = versionLess(f.loopUsed, f.loopLatest) ? 'fail' : 'pass';
+    else if (f.loopLatest) {loopState = versionLess(f.loopUsed, f.loopLatest) ? 'fail' : 'pass';}
+    else {loopState = 'unknown';}
   }
 
   let freshState: CheckState = 'na';

@@ -137,9 +137,7 @@ export const SecretsTab = ({ entity }: { entity: Entity }) => {
           </Typography>
           <Box mt={1}><BusyButton size="small" variant="outlined" busy={renewing} busyLabel="Renewing…" onClick={newLogin}>Renew cluster access</BusyButton></Box>
           {esoCmd && (
-            <>
-              <CmdBox title="✓ Renewed — the cluster picks it up within 5 minutes (nothing to run). Follow it in the CD tab → Status." cmd={esoCmd} />
-            </>
+            <CmdBox title="✓ Renewed — the cluster picks it up within 5 minutes (nothing to run). Follow it in the CD tab → Status." cmd={esoCmd} />
           )}
         </Box>
       )}

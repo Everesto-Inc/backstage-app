@@ -102,7 +102,7 @@ const Mark = ({ slug, size = 32, fallback }: { slug?: string; size?: number; fal
 const DEFAULT_ON = ['code', 'ci', 'secrets-scan', 'semgrep', 'trivy', 'quality', 'registry', 'dependabot'];
 
 // Always on (Loop guard + image scan + push) — shown ticked and locked
-const MANDATORY = ['secrets-scan', 'trivy', 'registry'];
+const MANDATORY = new Set(['secrets-scan', 'trivy', 'registry']);
 
 // Wizard tool id → template tool id (template:default/create-pipeline). Others: coming soon.
 const TEMPLATE_TOOL: Record<string, string> = {
@@ -166,9 +166,9 @@ export const CreatePipelineDialog = ({ project, open, onClose, initialStack = 'p
               {ciTools.map(t => (
                 <FormControlLabel
                   key={t.id}
-                  disabled={MANDATORY.includes(t.id) || !(t.id in TEMPLATE_TOOL)}
-                  control={<Checkbox color="primary" size="small" checked={MANDATORY.includes(t.id) || (tools.includes(t.id) && t.id in TEMPLATE_TOOL)} onChange={e => setTools(e.target.checked ? [...tools, t.id] : tools.filter(x => x !== t.id))} />}
-                  label={<Box display="flex" alignItems="center" style={{ gap: 8 }}><ToolLogo tool={t} size={24} />{t.name}{MANDATORY.includes(t.id) && <Typography variant="caption" color="textSecondary">always on</Typography>}{t.licence === 'enterprise' && <Typography variant="caption" color="textSecondary">enterprise · needs connection</Typography>}</Box>}
+                  disabled={MANDATORY.has(t.id) || !(t.id in TEMPLATE_TOOL)}
+                  control={<Checkbox color="primary" size="small" checked={MANDATORY.has(t.id) || (tools.includes(t.id) && t.id in TEMPLATE_TOOL)} onChange={e => setTools(e.target.checked ? [...tools, t.id] : tools.filter(x => x !== t.id))} />}
+                  label={<Box display="flex" alignItems="center" style={{ gap: 8 }}><ToolLogo tool={t} size={24} />{t.name}{MANDATORY.has(t.id) && <Typography variant="caption" color="textSecondary">always on</Typography>}{t.licence === 'enterprise' && <Typography variant="caption" color="textSecondary">enterprise · needs connection</Typography>}</Box>}
                 />
               ))}
             </Box>

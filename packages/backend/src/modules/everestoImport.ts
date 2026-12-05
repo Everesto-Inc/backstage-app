@@ -26,14 +26,14 @@ import { LOOP, STACKS, Stack, Switches, ciYml, dependabotYml, runnerFor, testCom
 
 export const IMPORT_BRANCH = 'backstage/onboard-loop';
 /** Repos that are platform plumbing — never imported into a tenant space. */
-const PLATFORM_REPOS = ['backstage-app', 'loop', 'gitops-backstage', 'everesto-catalog', '.github'];
+const PLATFORM_REPOS = new Set(['backstage-app', 'loop', 'gitops-backstage', 'everesto-catalog', '.github']);
 const NAME = /^[a-z0-9][a-z0-9-]{0,99}$/;
 
 export type ImportInput = Switches & { repo: string; stack: Stack; dependabot: boolean };
 
 const importable = (r: any, registry: Record<string, string>) =>
   !r.archived && !r.fork && NAME.test(r.name) && !r.name.endsWith('-gitops')
-  && !PLATFORM_REPOS.includes(r.name) && !PROTECTED_SYSTEMS.includes(r.name) && !registry[r.name];
+  && !PLATFORM_REPOS.has(r.name) && !PROTECTED_SYSTEMS.includes(r.name) && !registry[r.name];
 
 /** Repos of the org that can be imported (in no space yet, not platform, not gitops). */
 export async function importableRepos(config: Config) {
@@ -207,14 +207,14 @@ export async function importRepo(config: Config, space: string, input: ImportInp
 
   // 6. catalog location (optional until the PR is merged)
   const all = await readFile(token, REGISTRY_REPO, 'all.yaml');
-  if (!all) {
-    warn.push('everesto-catalog/all.yaml not readable — the app appears after "Register existing component" by hand');
-  } else {
+  if (all) {
     await commit(token, REGISTRY_REPO, `catalog: imported app ${repo} (Backstage, by ${who})`, [
       { path: `apps/${repo}.yaml`, content: locationYaml(repo, base) },
       { path: 'all.yaml', content: addTarget(all, repo) },
     ]);
     done.push('catalog location added (the app appears in Backstage once the PR is merged)');
+  } else {
+    warn.push('everesto-catalog/all.yaml not readable — the app appears after "Register existing component" by hand');
   }
 
   // 7. secret scanning (free on public repos only)

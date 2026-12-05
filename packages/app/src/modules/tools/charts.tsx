@@ -48,7 +48,7 @@ const useStyles = makeStyles(theme => ({
 /** Area sparkline with crosshair + tooltip. Single series → accent hue, no legend. */
 export const Sparkline = ({
   data,
-  format = v => String(v),
+  format = String,
   height = 56,
 }: {
   data: { t: string; v: number }[];
@@ -70,7 +70,7 @@ export const Sparkline = ({
       y: pad + (1 - (d.v - min) / span) * (height - 2 * pad),
     }));
     const l = p.map((q, i) => `${i ? 'L' : 'M'}${q.x.toFixed(1)},${q.y.toFixed(1)}`).join(' ');
-    return { pts: p, line: l, area: `${l} L${p[p.length - 1].x},${height} L${p[0].x},${height} Z` };
+    return { pts: p, line: l, area: `${l} L${p.at(-1).x},${height} L${p[0].x},${height} Z` };
   }, [data, height]);
 
   const onMove = (e: React.MouseEvent<SVGSVGElement>) => {
@@ -93,14 +93,12 @@ export const Sparkline = ({
         onMouseMove={onMove}
         onMouseLeave={() => setHover(undefined)}
         role="img"
-        aria-label={`Trend, last value ${format(data[data.length - 1].v)}`}
+        aria-label={`Trend, last value ${format(data.at(-1).v)}`}
       >
         <path d={area} fill={ink.fill} />
         <path d={line} fill="none" stroke={ink.series} strokeWidth={2} vectorEffect="non-scaling-stroke" strokeLinejoin="round" />
         {hover !== undefined && (
-          <>
-            <line x1={pts[hover].x} x2={pts[hover].x} y1={0} y2={height} stroke={ink.axis} strokeWidth={1} vectorEffect="non-scaling-stroke" />
-          </>
+          <line x1={pts[hover].x} x2={pts[hover].x} y1={0} y2={height} stroke={ink.axis} strokeWidth={1} vectorEffect="non-scaling-stroke" />
         )}
       </svg>
       {hover !== undefined && (

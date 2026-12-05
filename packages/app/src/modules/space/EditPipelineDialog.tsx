@@ -24,7 +24,7 @@ export const SWITCHABLE: Record<string, 'sonarqube' | 'semgrep' | 'dependabot'> 
   semgrep: 'semgrep',
   dependabot: 'dependabot',
 };
-const ALWAYS_ON = ['secrets-scan', 'trivy', 'registry'];
+const ALWAYS_ON = new Set(['secrets-scan', 'trivy', 'registry']);
 
 export const EditPipelineDialog = ({ entity, onClose, preset, repoOnly }: { entity: Entity; onClose: () => void; preset?: { id: string; on: boolean }; repoOnly?: boolean }) => {
   const catalogApi = useApi(catalogApiRef);
@@ -41,7 +41,7 @@ export const EditPipelineDialog = ({ entity, onClose, preset, repoOnly }: { enti
   const canDelete = !isProtected && role.manager; // delete application: managers (incl. entity managers) + owner
 
   // repository only (no CI): nothing to switch, just Delete
-  const tools = repoOnly ? [] : TOOLS.filter(t => t.stage === 'ci' && (t.id in SWITCHABLE || ALWAYS_ON.includes(t.id)));
+  const tools = repoOnly ? [] : TOOLS.filter(t => t.stage === 'ci' && (t.id in SWITCHABLE || ALWAYS_ON.has(t.id)));
   const initial = Object.fromEntries(tools.map(t => [t.id, toolState(entity, t).kind !== 'missing']));
   const [checked, setChecked] = useState<Record<string, boolean>>(preset ? { ...initial, [preset.id]: preset.on } : initial);
   const [busyAction, setBusyAction] = useState<'save' | 'delete' | undefined>();
@@ -121,16 +121,16 @@ export const EditPipelineDialog = ({ entity, onClose, preset, repoOnly }: { enti
       <Box px={3}><BusyBar busy={busy} hint={busyAction === 'delete' ? `${SLOW_HINT} (repo, SonarQube, deployment, catalog)` : 'Saving the pipeline settings…'} /></Box>
       <DialogContent>
         {tools.map(t => {
-          const locked = ALWAYS_ON.includes(t.id) || !canEdit;
+          const locked = ALWAYS_ON.has(t.id) || !canEdit;
           return (
             <Box key={t.id} display="flex" alignItems="center" style={{ gap: 12 }} py={0.5}>
               <ToolLogo tool={t} size={32} />
               <FormControlLabel
-                control={<Checkbox color="primary" checked={ALWAYS_ON.includes(t.id) || !!checked[t.id]} disabled={locked || busy}
+                control={<Checkbox color="primary" checked={ALWAYS_ON.has(t.id) || !!checked[t.id]} disabled={locked || busy}
                   onChange={e => setChecked({ ...checked, [t.id]: e.target.checked })} />}
                 label={<span><b>{t.name}</b>{' '}
                   <Typography component="span" variant="caption" color="textSecondary">
-                    {ALWAYS_ON.includes(t.id) ? 'always on (Loop guard)' : t.description}
+                    {ALWAYS_ON.has(t.id) ? 'always on (Loop guard)' : t.description}
                   </Typography></span>}
               />
             </Box>

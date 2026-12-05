@@ -364,8 +364,8 @@ export const RealQualityTab = ({ entity }: { entity: Entity }) => {
         <StatTile label="Quality gate" value={choose([[empty, () => <Muted>not meaningful</Muted>], [s.gate === 'OK', () => <Good>Passed</Good>], [s.gate === 'ERROR', () => <Bad>Failed</Bad>]], () => <Muted>no gate</Muted>)}
           delta={<>{s.lastAnalysis ? `analysed ${ago(s.lastAnalysis)}` : ''} · {open}</>} />
       </Grid>
-      <Grid item xs={12} md={4}><StatTile label="Coverage · overall" value={pctv(s.coverage)} delta={s.newCoverage !== undefined ? `new code: ${s.newCoverage.toFixed(1)} %` : undefined} /></Grid>
-      <Grid item xs={12} md={4}><StatTile label="New issues · new code" value={num(s.newIssues)} delta={s.lines !== undefined ? `${s.lines.toLocaleString()} lines of code` : undefined} /></Grid>
+      <Grid item xs={12} md={4}><StatTile label="Coverage · overall" value={pctv(s.coverage)} delta={s.newCoverage === undefined ? undefined : `new code: ${s.newCoverage.toFixed(1)} %`} /></Grid>
+      <Grid item xs={12} md={4}><StatTile label="New issues · new code" value={num(s.newIssues)} delta={s.lines === undefined ? undefined : `${s.lines.toLocaleString()} lines of code`} /></Grid>
       <Grid item xs={6} md={2}><StatTile label="Bugs" value={num(s.bugs)} /></Grid>
       <Grid item xs={6} md={2}><StatTile label="Vulnerabilities" value={num(s.vulnerabilities)} /></Grid>
       <Grid item xs={6} md={2}><StatTile label="Hotspots to review" value={num(s.hotspots)} /></Grid>
@@ -386,7 +386,7 @@ export const RealCodeTab = ({ entity }: { entity: Entity }) => {
   return (
     <Grid container spacing={2}>
       <Grid item xs={12} md={3}><StatTile label="Repository" value={<Link href={d?.repoUrl} target="_blank" rel="noopener" style={{ fontSize: 18 }}>{insightsTarget(entity).repo}</Link>} delta={`${c.visibility} · default branch ${c.defaultBranch}`} /></Grid>
-      <Grid item xs={12} md={3}><StatTile label="Open pull requests" value={c.openPulls.length} delta={c.openPulls.length ? `oldest ${ago(c.openPulls[c.openPulls.length - 1].createdAt)}` : 'none open'} /></Grid>
+      <Grid item xs={12} md={3}><StatTile label="Open pull requests" value={c.openPulls.length} delta={c.openPulls.length ? `oldest ${ago(c.openPulls.at(-1).createdAt)}` : 'none open'} /></Grid>
       <Grid item xs={12} md={3}><StatTile label="Last push" value={<span style={{ fontSize: 18 }}>{ago(c.pushedAt)}</span>} delta={`${(d?.commitsPerDay ?? []).reduce((a, b) => a + b.count, 0)} commits on main · 14 days`} /></Grid>
       <Grid item xs={12} md={3}><StatTile label="Languages" value={<span style={{ fontSize: 16 }}>{c.languages.slice(0, 3).map(l => `${l.name} ${l.pct}%`).join(' · ') || '—'}</span>} /></Grid>
       <Grid item xs={12} md={6}>

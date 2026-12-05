@@ -16,7 +16,7 @@
  * Auth: a Grafana SERVER admin user (basic auth) — creating orgs needs it; service-account tokens are org-scoped.
  * Nothing is deleted: orgs of removed spaces and dashboards no longer in git are reported, not removed.
  */
-import { createHash } from 'crypto';
+import { createHash } from 'node:crypto';
 import { Config } from '@backstage/config';
 import type { Space } from './everestoAccess';
 import { gh } from './everestoActions';
@@ -181,7 +181,7 @@ async function dashboardFiles(token: string, gitops: string): Promise<[string, s
   const dir = await gh(token, 'GET', `/repos/${OWNER}/${gitops}/contents/grafana?ref=main`);
   if (!dir.ok || !Array.isArray(dir.json)) return [];
   const out: [string, string][] = [];
-  for (const f of dir.json as any[]) {
+  for (const f of dir.json) {
     if (f.type !== 'file' || !String(f.name).endsWith('.json')) continue;
     const text = await readFile(token, gitops, f.path);
     if (text) out.push([f.path, text]);
@@ -193,7 +193,7 @@ async function dashboardFiles(token: string, gitops: string): Promise<[string, s
 async function tenantTexts(token: string, space: string): Promise<string[]> {
   const dir = await gh(token, 'GET', `/repos/${OWNER}/${PLATFORM_REPO}/contents/platform/tenants/${space}?ref=main`);
   if (!dir.ok || !Array.isArray(dir.json)) return [];
-  const files = (dir.json as any[]).filter(f => f.type === 'file' && /\.ya?ml$/.test(f.name) && f.name !== 'appproject.yaml');
+  const files = (dir.json).filter(f => f.type === 'file' && /\.ya?ml$/.test(f.name) && f.name !== 'appproject.yaml');
   return (await Promise.all(files.map(f => readFile(token, PLATFORM_REPO, f.path)))).filter((t): t is string => !!t);
 }
 

@@ -46,16 +46,16 @@ async function sonarMeasures(config: Config, key: string) {
     analysed: Boolean(analyses.analyses?.length),
     lastAnalysis: analyses.analyses?.[0]?.date,
     gate: m.alert_status, // OK | ERROR | undefined
-    coverage: m.coverage !== undefined ? Number(m.coverage) : undefined,
-    newCoverage: m.new_coverage !== undefined ? Number(m.new_coverage) : undefined,
-    bugs: m.bugs !== undefined ? Number(m.bugs) : undefined,
-    vulnerabilities: m.vulnerabilities !== undefined ? Number(m.vulnerabilities) : undefined,
-    codeSmells: m.code_smells !== undefined ? Number(m.code_smells) : undefined,
-    hotspots: m.security_hotspots !== undefined ? Number(m.security_hotspots) : undefined,
-    newIssues: m.new_violations !== undefined ? Number(m.new_violations) : undefined,
-    lines: m.ncloc !== undefined ? Number(m.ncloc) : undefined,
-    duplication: m.duplicated_lines_density !== undefined ? Number(m.duplicated_lines_density) : undefined,
-    debtMinutes: m.sqale_index !== undefined ? Number(m.sqale_index) : undefined,
+    coverage: m.coverage === undefined ? undefined : Number(m.coverage),
+    newCoverage: m.new_coverage === undefined ? undefined : Number(m.new_coverage),
+    bugs: m.bugs === undefined ? undefined : Number(m.bugs),
+    vulnerabilities: m.vulnerabilities === undefined ? undefined : Number(m.vulnerabilities),
+    codeSmells: m.code_smells === undefined ? undefined : Number(m.code_smells),
+    hotspots: m.security_hotspots === undefined ? undefined : Number(m.security_hotspots),
+    newIssues: m.new_violations === undefined ? undefined : Number(m.new_violations),
+    lines: m.ncloc === undefined ? undefined : Number(m.ncloc),
+    duplication: m.duplicated_lines_density === undefined ? undefined : Number(m.duplicated_lines_density),
+    debtMinutes: m.sqale_index === undefined ? undefined : Number(m.sqale_index),
     url: `${baseUrl}/dashboard?id=${encodeURIComponent(key)}`,
   };
 }
@@ -94,7 +94,7 @@ export async function pipelineInsights(config: Config, repo: string, sonarKey?: 
     gh(token, 'GET', `/repos/${OWNER}/${repo}/languages`),
   ]);
   // GitHub answers an error OBJECT (not a list) e.g. for an empty repo or unknown branch — never crash on it
-  const list = (r: { json?: unknown }) => (Array.isArray(r.json) ? (r.json as any[]) : []);
+  const list = (r: { json?: unknown }) => (Array.isArray(r.json) ? (r.json) : []);
   const langTotal = Object.values((langRes.json ?? {}) as Record<string, number>).reduce((a, b) => a + b, 0) || 1;
   const code = repoRes.ok ? {
     visibility: repoRes.json.visibility as string,
