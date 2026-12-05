@@ -4,8 +4,7 @@
 #           (packages/backend/Dockerfile, multi-stage, GitHub Actions cache) → ghcr.io/everesto-inc/backstage:sha-<7>
 #   deploy  only when `loop` pushed an image (main, everything green): bumps the tag in backstage-app-gitops
 #           apps/prod/values.yaml → ArgoCD prod-backstage auto-syncs (platform app: no manual Deploy/Promote).
-# Secrets: SONAR_TOKEN (Loop) · GITOPS_DEPLOY_KEY (private SSH key of a WRITE deploy key on backstage-app-gitops — that
-#          one repo only, never expires, no person's token; deploy job only).
+# Secrets: SONAR_TOKEN (Loop) · GITOPS_PAT (fine-grained, Contents: read and write on backstage-app-gitops — deploy job only).
 name: CI
 
 on:
@@ -54,8 +53,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ github.repository_owner }}/backstage-app-gitops
-          ssh-key: ${{ secrets.GITOPS_DEPLOY_KEY }}
-          persist-credentials: true   # the push below uses the same key
+          token: ${{ secrets.GITOPS_PAT }}
           path: gitops
       - name: Bump the image tag in apps/prod/values.yaml
         env:
