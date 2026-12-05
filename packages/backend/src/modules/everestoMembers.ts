@@ -48,6 +48,15 @@ spec:
   memberOf: []
 `;
 
+/** Pure: the space file with `name` added to each role it does not have yet. */
+function withRoles(spaceYaml: string, space: string, roles: SpaceRole[], name: string) {
+  const added = roles.filter(r => !groupMembers(spaceYaml, `${space}-${r}`).includes(name));
+  const already = roles.filter(r => !added.includes(r));
+  let next = spaceYaml;
+  for (const r of added) next = setGroupMembers(next, `${space}-${r}`, m => [...m, name]);
+  return { added, already, next };
+}
+
 export async function addMember(config: Config, space: string, roles: SpaceRole[], login: string, email: string | undefined, displayName: string | undefined, who: string) {
   const token = await githubToken(config, OWNER);
   const u = await gh(token, 'GET', `/users/${encodeURIComponent(login)}`);
@@ -63,17 +72,19 @@ export async function addMember(config: Config, space: string, roles: SpaceRole[
     files.push({ path: 'platform/org.yaml', content: `${org.trimEnd()}\n${userDoc(name, u.json.login, Number(u.json.id), email, displayName)}` });
     done.push(`user ${name} created in the catalog`);
   }
-  const added = roles.filter(r => !groupMembers(spaceYaml, `${space}-${r}`).includes(name));
-  const already = roles.filter(r => !added.includes(r));
-  let next = spaceYaml;
-  for (const r of added) next = setGroupMembers(next, `${space}-${r}`, m => [...m, name]);
+  const { added, already, next } = withRoles(spaceYaml, space, roles, name);
   if (added.length) files.push({ path: spaceFile, content: next });
   if (!files.length) return { done: [`${name} already has ${roles.join(', ')} in ${space}`], warn: [] };
   await commit(token, CATALOG, `members: ${name} → ${added.map(r => [space, r].join('-')).join(', ')} (Backstage, by ${who})`, files);
   if (added.length) done.push(`${name} added as ${added.join(' + ')} of ${space}`);
   const warn: string[] = already.length ? [`already ${already.join(', ')} — unchanged`] : [];
 
-  // GitHub: one team per role (viewers need none — public repos). Org member → team membership; else ONE invitation with all teams.
+  await grantGithubTeams(token, space, added, name, u.json.id, done, warn);
+  return { done, warn, user: name };
+}
+
+/** GitHub: one team per role (viewers need none — public repos). Org member → team membership; else ONE invitation with all teams. */
+async function grantGithubTeams(token: string, space: string, added: SpaceRole[], name: string, userId: number, done: string[], warn: string[]) {
   const teams = await Promise.all(added.filter(r => r !== 'viewers').map(async r => ({ name: `${space}-${r}`, t: await gh(token, 'GET', `/orgs/${OWNER}/teams/${space}-${r}`) })));
   const isMember = (await gh(token, 'GET', `/orgs/${OWNER}/members/${name}`)).status === 204;
   const missing = teams.filter(x => !x.t.ok).map(x => x.name);
@@ -84,15 +95,16 @@ export async function addMember(config: Config, space: string, roles: SpaceRole[
       const r = await gh(token, 'PUT', `/orgs/${OWNER}/teams/${x.name}/memberships/${name}`, { role: 'member' });
       if (r.ok) done.push(`GitHub team ${x.name}`); else warn.push(`GitHub team ${x.name}: HTTP ${r.status}`);
     }
-  } else if (existing.length) {
-    const r = await gh(token, 'POST', `/orgs/${OWNER}/invitations`, { invitee_id: u.json.id, role: 'direct_member', team_ids: existing.map(x => x.t.json.id) });
-    if (r.ok) done.push(`GitHub invitation to ${OWNER} (teams ${existing.map(x => x.name).join(', ')}) — they accept it by email`);
-    else if (r.status === 422) warn.push('GitHub invitation already pending — they must accept it; the access sync adds the teams afterwards');
-    else warn.push(`GitHub invitation: HTTP ${r.status}`);
-  } else if (!isMember && added.every(r => r === 'viewers')) {
-    warn.push('viewers need no GitHub access (public repos) — no org invitation sent');
+    return;
   }
-  return { done, warn, user: name };
+  if (!existing.length) {
+    if (added.every(r => r === 'viewers')) warn.push('viewers need no GitHub access (public repos) — no org invitation sent');
+    return;
+  }
+  const r = await gh(token, 'POST', `/orgs/${OWNER}/invitations`, { invitee_id: userId, role: 'direct_member', team_ids: existing.map(x => x.t.json.id) });
+  if (r.ok) done.push(`GitHub invitation to ${OWNER} (teams ${existing.map(x => x.name).join(', ')}) — they accept it by email`);
+  else if (r.status === 422) warn.push('GitHub invitation already pending — they must accept it; the access sync adds the teams afterwards');
+  else warn.push(`GitHub invitation: HTTP ${r.status}`);
 }
 
 export async function removeMember(config: Config, space: string, role: SpaceRole, login: string, who: string) {
