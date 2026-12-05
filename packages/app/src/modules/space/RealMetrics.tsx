@@ -401,7 +401,7 @@ export const RealCodeTab = ({ entity }: { entity: Entity }) => {
   return (
     <Grid container spacing={2}>
       <Grid item xs={12} md={3}><StatTile label="Repository" value={<Link href={d?.repoUrl} target="_blank" rel="noopener" style={{ fontSize: 18 }}>{insightsTarget(entity).repo}</Link>} delta={`${c.visibility} · default branch ${c.defaultBranch}`} /></Grid>
-      <Grid item xs={12} md={3}><StatTile label="Open pull requests" value={c.openPulls.length} delta={c.openPulls.length ? `oldest ${ago(c.openPulls.at(-1).createdAt)}` : 'none open'} /></Grid>
+      <Grid item xs={12} md={3}><StatTile label="Open pull requests" value={c.openPulls.length} delta={c.openPulls.length ? `oldest ${ago(c.openPulls.at(-1)?.createdAt)}` : 'none open'} /></Grid>
       <Grid item xs={12} md={3}><StatTile label="Last push" value={<span style={{ fontSize: 18 }}>{ago(c.pushedAt)}</span>} delta={`${(d?.commitsPerDay ?? []).reduce((a, b) => a + b.count, 0)} commits on main · 14 days`} /></Grid>
       <Grid item xs={12} md={3}><StatTile label="Languages" value={<span style={{ fontSize: 16 }}>{c.languages.slice(0, 3).map(l => `${l.name} ${l.pct}%`).join(' · ') || '—'}</span>} /></Grid>
       <Grid item xs={12} md={6}>

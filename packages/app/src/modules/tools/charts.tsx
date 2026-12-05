@@ -70,7 +70,7 @@ export const Sparkline = ({
       y: pad + (1 - (d.v - min) / span) * (height - 2 * pad),
     }));
     const l = p.map((q, i) => `${i ? 'L' : 'M'}${q.x.toFixed(1)},${q.y.toFixed(1)}`).join(' ');
-    return { pts: p, line: l, area: `${l} L${p.at(-1).x},${height} L${p[0].x},${height} Z` };
+    return { pts: p, line: l, area: `${l} L${p.at(-1)?.x ?? 0},${height} L${p[0].x},${height} Z` };
   }, [data, height]);
 
   const onMove = (e: React.MouseEvent<SVGSVGElement>) => {
@@ -93,7 +93,7 @@ export const Sparkline = ({
         onMouseMove={onMove}
         onMouseLeave={() => setHover(undefined)}
         role="img"
-        aria-label={`Trend, last value ${format(data.at(-1).v)}`}
+        aria-label={`Trend, last value ${format(data.at(-1)?.v ?? 0)}`}
       >
         <path d={area} fill={ink.fill} />
         <path d={line} fill="none" stroke={ink.series} strokeWidth={2} vectorEffect="non-scaling-stroke" strokeLinejoin="round" />

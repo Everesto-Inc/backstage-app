@@ -64,22 +64,64 @@ export async function builds(config: Config, repo: string) {
 
 // ---------- create ----------
 
+/** The one-time root app that creates every tenant app from git. */
+const TENANTS_BOOTSTRAP = {
+  title: 'ONE-TIME platform bootstrap (owner): the root app that creates every tenant app from git — not needed again',
+  cmd: `sudo kubectl apply -n argocd -f https://raw.githubusercontent.com/${OWNER}/${PLATFORM_REPO}/main/platform/tenants-root.yaml`,
+};
+
+/** Checks of the Create deployment form that need no network (names, sizes, health path, Redis switch). */
+function validateDeploymentInput(config: Config, d: DeploymentInput) {
+  for (const x of [...d.secrets, ...d.config]) if (!NAME.test(x.name)) throw err(400, `invalid variable name ${x.name} (A-Z 0-9 _)`);
+  const portOk = d.port > 0 && d.port < 65536;
+  const memoryOk = d.memoryMi >= 64 && d.memoryMi <= 1024;
+  const replicasOk = d.replicas >= 1 && d.replicas <= 3;
+  if (!portOk || !memoryOk || !replicasOk) throw err(400, 'port 1-65535, memory 64-1024 Mi, replicas 1-3');
+  if (d.healthPath && !/^\/[A-Za-z0-9/_.-]{0,100}$/.test(d.healthPath)) throw err(400, 'health path must look like /health');
+  if (!d.redis) return;
+  const clash = [...d.secrets, ...d.config].find(x => (REDIS_SECRET_NAMES as readonly string[]).includes(x.name));
+  if (clash) throw err(400, `${clash.name} is set by the Redis switch — remove it from secrets/config`);
+  if (!redisConfigured(config)) throw err(409, 'Redis is not connected to Backstage yet (REDIS_ADMIN_URL) — create the deployment without Redis, or ask the platform team');
+}
+
+type DevFilesInput = {
+  repo: string; gitops: string; project: string; image: string; tag: string; nsKey: string; d: DeploymentInput;
+  inf: { project: string; projectSlug: string; url: string };
+};
+
+/** Pure: the files of a new <app>-gitops repo (apps/dev, ArgoCD objects, runbook, Grafana folder). */
+function devFiles({ repo, gitops, project, image, tag, nsKey, d, inf }: DevFilesInput) {
+  return [
+    { path: 'apps/dev/kustomization.yaml', content: kustomization(image, tag, nsKey, 'dev', d.publicUrl !== false) },
+    ...(d.publicUrl === false ? [] : [{ path: 'apps/dev/ingress.yaml', content: ingress(repo) }]),
+    { path: 'apps/dev/deployment.yaml', content: deployment(repo, image, project, 'dev', d) },
+    { path: 'apps/dev/service.yaml', content: service(repo, d.port) },
+    { path: 'apps/dev/externalsecret.yaml', content: externalSecret(repo, project, 'dev') },
+    { path: 'argocd/argocd.yaml', content: `${header('argocd.yaml', gitops)}${appProject(project, [ns(nsKey, 'dev'), ns(nsKey, 'prod')])}---\n${application(repo, project, 'dev', nsKey)}` },
+    { path: 'argocd/secret-stores.yaml', content: `${header('secret-stores.yaml', gitops, ['# needs secret infisical-', repo, '-auth in namespace external-secrets\n'].join(''))}${secretStore(repo, project, 'dev', inf.projectSlug, inf.url, nsKey)}` },
+    { path: 'deployment.json', content: `${JSON.stringify({ nsKey, port: d.port, memoryMi: d.memoryMi, replicas: d.replicas, healthPath: d.healthPath, publicUrl: d.publicUrl !== false, redis: !!d.redis, config: d.config, secrets: d.secrets.map(s => s.name) }, null, 2)}\n` },
+    { path: 'docs/index.md', content: runbook(repo, project, false, nsKey) },
+    // Grafana dashboard as code: the access sync imports it into org <space> (edit it here, not in Grafana)
+    // the folder always exists (README: how to add dashboards); the standard dashboard when the checkbox is on
+    { path: 'grafana/README.md', content: grafanaReadme(repo, project) },
+    ...(d.grafana === false ? [] : [{ path: 'grafana/dashboard.json', content: `${JSON.stringify(appDashboard(repo, nsKey), null, 2)}\n` }]),
+    { path: 'mkdocs.yml', content: mkdocs(repo) },
+    { path: 'README.md', content: `# ${gitops}\n\nRunbook: docs/index.md (Tech Docs tab in Backstage).\n\nCD of [${repo}](https://github.com/${OWNER}/${repo}) (project **${project}**), managed by Backstage.\n\n- **dev** (\`apps/dev\`, ns \`${ns(project, 'dev')}\`): Backstage "Deploy" sets the image tag → Sync in ArgoCD.\n- **prod** (\`apps/prod\`, ns \`${ns(project, 'prod')}\`): created by the first "Promote to prod" (PR) → Sync in ArgoCD.\n- Secrets: Infisical project \`${inf.project}\` (dev / prod), via ESO. Never in this repo.\n` },
+  ];
+}
+
+/** Pure: catalog-info.yaml of the CI repo + the Resource <repo>-gitops (the CD card). */
+function catalogWithGitops(info: string, c: { repo: string; gitops: string; project: string; nsKey: string; publicUrl: boolean; redisUser?: string }) {
+  return `${info.trimEnd()}\n---\napiVersion: backstage.io/v1alpha1\nkind: Resource\nmetadata:\n  name: ${c.gitops}\n  description: CD of ${c.repo} — ArgoCD dev-${c.repo} (manual sync), prod via Promote\n  annotations:\n    github.com/project-slug: ${OWNER}/${c.gitops}\n    argocd/app-name: dev-${c.repo}\n    everesto.live/namespace: ${c.nsKey}\n${when(c.publicUrl, '    everesto.live/url-dev: https://', devHost(c.repo), '\n')}${when(c.redisUser, '    everesto.live/redis: ', c.redisUser, '\n')}    backstage.io/techdocs-ref: url:https://github.com/${OWNER}/${c.gitops}/tree/main\nspec:\n  type: gitops\n  owner: ${c.project}\n  system: ${c.project}\n  dependsOn: [component:default/${c.repo}]\n`;
+}
+
 export async function createDeployment(config: Config, repo: string, d: DeploymentInput, refs: string[], who: string) {
   const token = await githubToken(config, OWNER);
   const { info, project } = await appInfo(token, repo);
   if (!allowed(refs, project, [...ROLE.CREATE])) throw err(403, `only maintainers/managers of ${project} can create deployments`);
   const image = component(info)?.annotations['everesto.live/image'];
   if (!image) throw err(409, `${repo} builds no image — CD needs a CI application with an image`);
-  for (const x of [...d.secrets, ...d.config]) if (!NAME.test(x.name)) throw err(400, `invalid variable name ${x.name} (A-Z 0-9 _)`);
-  if (!(d.port > 0 && d.port < 65536) || !(d.memoryMi >= 64 && d.memoryMi <= 1024) || !(d.replicas >= 1 && d.replicas <= 3)) {
-    throw err(400, 'port 1-65535, memory 64-1024 Mi, replicas 1-3');
-  }
-  if (d.healthPath && !/^\/[A-Za-z0-9/_.-]{0,100}$/.test(d.healthPath)) throw err(400, 'health path must look like /health');
-  if (d.redis) {
-    const clash = [...d.secrets, ...d.config].find(x => (REDIS_SECRET_NAMES as readonly string[]).includes(x.name));
-    if (clash) throw err(400, `${clash.name} is set by the Redis switch — remove it from secrets/config`);
-    if (!redisConfigured(config)) throw err(409, 'Redis is not connected to Backstage yet (REDIS_ADMIN_URL) — create the deployment without Redis, or ask the platform team');
-  }
+  validateDeploymentInput(config, d);
   // The app's .env.example declares what it needs: required variables must get a value (secret or config).
   const template = await readEnvTemplate(token, repo);
   const missing = missingRequired(template.vars, [...d.secrets, ...d.config], d.redis ? REDIS_SECRET_NAMES : []);
@@ -113,29 +155,13 @@ export async function createDeployment(config: Config, repo: string, d: Deployme
   await gh(token, 'PATCH', `/repos/${OWNER}/${gitops}`, {
     security_and_analysis: { secret_scanning: { status: 'enabled' }, secret_scanning_push_protection: { status: 'enabled' } },
   });
-  await commit(token, gitops, `CD for ${repo}: apps/dev (Backstage, by ${who})`, [
-    { path: 'apps/dev/kustomization.yaml', content: kustomization(image, last.tag, nsKey, 'dev', d.publicUrl !== false) },
-    ...(d.publicUrl === false ? [] : [{ path: 'apps/dev/ingress.yaml', content: ingress(repo) }]),
-    { path: 'apps/dev/deployment.yaml', content: deployment(repo, image, project, 'dev', d) },
-    { path: 'apps/dev/service.yaml', content: service(repo, d.port) },
-    { path: 'apps/dev/externalsecret.yaml', content: externalSecret(repo, project, 'dev') },
-    { path: 'argocd/argocd.yaml', content: `${header('argocd.yaml', gitops)}${appProject(project, [ns(nsKey, 'dev'), ns(nsKey, 'prod')])}---\n${application(repo, project, 'dev', nsKey)}` },
-    { path: 'argocd/secret-stores.yaml', content: `${header('secret-stores.yaml', gitops, ['# needs secret infisical-', repo, '-auth in namespace external-secrets\n'].join(''))}${secretStore(repo, project, 'dev', inf.projectSlug, inf.url, nsKey)}` },
-    { path: 'deployment.json', content: `${JSON.stringify({ nsKey, port: d.port, memoryMi: d.memoryMi, replicas: d.replicas, healthPath: d.healthPath, publicUrl: d.publicUrl !== false, redis: !!d.redis, config: d.config, secrets: d.secrets.map(s => s.name) }, null, 2)}\n` },
-    { path: 'docs/index.md', content: runbook(repo, project, false, nsKey) },
-    // Grafana dashboard as code: the access sync imports it into org <space> (edit it here, not in Grafana)
-    // the folder always exists (README: how to add dashboards); the standard dashboard when the checkbox is on
-    { path: 'grafana/README.md', content: grafanaReadme(repo, project) },
-    ...(d.grafana === false ? [] : [{ path: 'grafana/dashboard.json', content: `${JSON.stringify(appDashboard(repo, nsKey), null, 2)}\n` }]),
-    { path: 'mkdocs.yml', content: mkdocs(repo) },
-    { path: 'README.md', content: `# ${gitops}\n\nRunbook: docs/index.md (Tech Docs tab in Backstage).\n\nCD of [${repo}](https://github.com/${OWNER}/${repo}) (project **${project}**), managed by Backstage.\n\n- **dev** (\`apps/dev\`, ns \`${ns(project, 'dev')}\`): Backstage "Deploy" sets the image tag → Sync in ArgoCD.\n- **prod** (\`apps/prod\`, ns \`${ns(project, 'prod')}\`): created by the first "Promote to prod" (PR) → Sync in ArgoCD.\n- Secrets: Infisical project \`${inf.project}\` (dev / prod), via ESO. Never in this repo.\n` },
-  ]);
+  await commit(token, gitops, `CD for ${repo}: apps/dev (Backstage, by ${who})`, devFiles({ repo, gitops, project, image, tag: last.tag, nsKey, d, inf }));
   done.push(`repo ${OWNER}/${gitops} (apps/dev, image ${last.tag})${when(d.publicUrl !== false, ' — URL https://', devHost(repo), ' after Sync')}`);
 
   // 3. catalog: Resource <repo>-gitops next to the CI component
   await commit(token, repo, `cd: ${gitops} (Backstage, by ${who})`, [{
     path: 'catalog-info.yaml',
-    content: `${info.trimEnd()}\n---\napiVersion: backstage.io/v1alpha1\nkind: Resource\nmetadata:\n  name: ${gitops}\n  description: CD of ${repo} — ArgoCD dev-${repo} (manual sync), prod via Promote\n  annotations:\n    github.com/project-slug: ${OWNER}/${gitops}\n    argocd/app-name: dev-${repo}\n    everesto.live/namespace: ${nsKey}\n${when(d.publicUrl !== false, '    everesto.live/url-dev: https://', devHost(repo), '\n')}${when(redis, '    everesto.live/redis: ', redis?.user, '\n')}    backstage.io/techdocs-ref: url:https://github.com/${OWNER}/${gitops}/tree/main\nspec:\n  type: gitops\n  owner: ${project}\n  system: ${project}\n  dependsOn: [component:default/${repo}]\n`,
+    content: catalogWithGitops(info, { repo, gitops, project, nsKey, publicUrl: d.publicUrl !== false, redisUser: redis?.user }),
   }]);
   done.push('catalog entry (CD card on the Pipelines page)');
   if (d.grafana !== false) done.push(`Grafana dashboard ${gitops}/grafana/dashboard.json — imported into Grafana org ${project} by the next access sync (≤ 30 min)`);
@@ -145,12 +171,7 @@ export async function createDeployment(config: Config, repo: string, d: Deployme
   await writeTenant(token, project, repo, tenantYaml(repo, project, ['dev'], inf.projectSlug, inf.url, nsKey, { memoryMi: d.memoryMi, replicas: d.replicas }), `tenants: ${project}/${repo} dev (Backstage, by ${who})`, inf.url, esoSlug);
   done.push(`ArgoCD app dev-${repo} + its secret store + login: committed to ${PLATFORM_REPO}/platform/tenants — ArgoCD creates them within ~3 min, then click Sync`);
   const commands: { title: string; cmd: string; secret?: boolean }[] = [];
-  if (!(await argoApp('platform-tenants'))?.exists) {
-    commands.push({
-      title: 'ONE-TIME platform bootstrap (owner): the root app that creates every tenant app from git — not needed again',
-      cmd: `sudo kubectl apply -n argocd -f https://raw.githubusercontent.com/${OWNER}/${PLATFORM_REPO}/main/platform/tenants-root.yaml`,
-    });
-  }
+  if (!(await argoApp('platform-tenants'))?.exists) commands.push(TENANTS_BOOTSTRAP);
   return { done, commands, tag: last.tag, infisicalUrl: inf.projectUrl };
 }
 
