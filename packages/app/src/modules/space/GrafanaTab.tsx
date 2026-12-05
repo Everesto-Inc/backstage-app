@@ -1,12 +1,13 @@
 import { useState } from 'react';
 import { Entity } from '@backstage/catalog-model';
-import { Box, Button, Link, Typography, useTheme } from '@material-ui/core';
+import { Box, Button, Link, Tab, Tabs, Typography, useTheme } from '@material-ui/core';
 import OpenInNew from '@material-ui/icons/OpenInNew';
 import useAsyncRetry from 'react-use/esm/useAsyncRetry';
 import { useEveresto } from './api';
 import { insightsTarget } from './insights';
 
-type Link_ = { inGit: boolean; files: string[]; orgId: number | null; uid: string; imported: boolean; url: string };
+type Dash = { path: string; uid: string; title: string; imported: boolean; url: string };
+type Link_ = { inGit: boolean; orgId: number | null; dashboards: Dash[] };
 
 const Note = ({ title, children }: { title: string; children: React.ReactNode }) => (
   <Box p={2} borderRadius={12} style={{ border: '1px dashed rgba(128,128,128,0.4)' }}>
@@ -25,6 +26,7 @@ export const GrafanaTab = ({ entity }: { entity: Entity }) => {
   const { repo } = insightsTarget(entity);
   const [adding, setAdding] = useState(false);
   const [addError, setAddError] = useState<string>();
+  const [pick, setPick] = useState(0);
   const { value: g, loading, error, retry } = useAsyncRetry(async () => (await api('GET', `/apps/${encodeURIComponent(repo)}/grafana`)) as Link_, [repo]);
 
   if (loading) return <Typography variant="body2" color="textSecondary">Loading…</Typography>;
@@ -47,27 +49,45 @@ export const GrafanaTab = ({ entity }: { entity: Entity }) => {
       </Note>
     );
   }
-  if (!g.orgId || !g.imported) {
+  const d = g.dashboards[Math.min(pick, g.dashboards.length - 1)];
+  const picker = g.dashboards.length > 1 && (
+    <Tabs value={Math.min(pick, g.dashboards.length - 1)} onChange={(_, v) => setPick(v)} indicatorColor="primary" textColor="primary" variant="scrollable">
+      {g.dashboards.map(x => <Tab key={x.path} label={x.title} />)}
+    </Tabs>
+  );
+  if (!g.orgId || !d.imported) {
     return (
-      <Note title="Dashboard is in git, not in Grafana yet">
-        {gitLink} is imported into Grafana by the access sync (every 30 min, or <b>Sync now</b> on the space's Members tab).
-        <Box mt={1}><Button size="small" onClick={retry}>Check again</Button></Box>
-      </Note>
+      <Box>
+        {picker}
+        <Note title="Dashboard is in git, not in Grafana yet">
+          <code>{d.path}</code> in {gitLink} is imported into Grafana by the access sync (every 30 min, or <b>Sync now</b> on the space's Members tab).
+          <Box mt={1}><Button size="small" onClick={retry}>Check again</Button></Box>
+        </Note>
+      </Box>
     );
   }
-  const src = `${g.url}&kiosk&theme=${theme.palette.type === 'dark' ? 'dark' : 'light'}`;
+  const hasStandard = g.dashboards.some(x => x.path.endsWith('/dashboard.json'));
+  const addStandard = !hasStandard && (
+    <Button size="small" disabled={adding} onClick={add} title="grafana/dashboard.json: replicas, restarts, OOM kills, memory vs quota, CPU, network">
+      {adding ? 'Adding…' : '+ Standard health dashboard'}
+    </Button>
+  );
+  const src = `${d.url}&kiosk&theme=${theme.palette.type === 'dark' ? 'dark' : 'light'}`;
   return (
     <Box>
-      <Box display="flex" alignItems="center" mb={1} style={{ gap: 16 }}>
-        <Link href={g.url} target="_blank" rel="noopener" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+      {picker}
+      {addError && <Box mt={1} color="error.main">{addError}</Box>}
+      <Box display="flex" alignItems="center" my={1} style={{ gap: 16 }}>
+        <Link href={d.url} target="_blank" rel="noopener" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
           Open in Grafana <OpenInNew style={{ fontSize: 14 }} />
         </Link>
+        {addStandard}
         <Typography variant="caption" color="textSecondary">
-          Source: {gitLink} — change it there; edits made in Grafana are overwritten by the next sync.
+          Source: <code>{d.path}</code> in {gitLink} — change it there; edits made in Grafana are overwritten by the next sync.
           Not loading? Sign in to Grafana once (Sign in with GitHub).
         </Typography>
       </Box>
-      <iframe title={`Grafana — ${repo}`} src={src} style={{ width: '100%', height: 900, border: 0, borderRadius: 12 }} />
+      <iframe key={d.uid} title={`Grafana — ${d.title}`} src={src} style={{ width: '100%', height: 900, border: 0, borderRadius: 12 }} />
     </Box>
   );
 };

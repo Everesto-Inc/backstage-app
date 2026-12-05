@@ -24,7 +24,7 @@ import { builds, createDeployment, deleteDeployment, deploy, devHost, newEsoLogi
 import { configList, configSet } from './everestoConfigEnv';
 import { gh, githubToken } from './everestoActions';
 import { syncSonarAccess, syncSonarTokens } from './everestoSonarAccess';
-import { appDashboard, dashboardLink, syncGrafana } from './everestoGrafana';
+import { appDashboard, dashboardLink, grafanaReadme, syncGrafana } from './everestoGrafana';
 import { readRegistry } from './everestoRegistry';
 import { collectFacts, levelOf, scoreChecks } from './everestoScorecard';
 import { pipelineInsights } from './everestoPipeline';
@@ -520,6 +520,7 @@ export const everestoInsightsPlugin = createBackendPlugin({
             const nsKey = await nsKeyOf(token, repo, project);
             await commit(token, gitops, `Grafana: default dashboard (Backstage, by ${who})`, [
               { path: 'grafana/dashboard.json', content: `${JSON.stringify(appDashboard(repo, nsKey), null, 2)}\n` },
+              ...(await readFile(token, gitops, 'grafana/README.md') ? [] : [{ path: 'grafana/README.md', content: grafanaReadme(repo, project) }]),
             ]);
             // import right away (this space only) instead of waiting for the 30-min sync
             await runAccessSync(false, project).catch(e => logger.warn(`grafana import after add (${repo}): ${e}`));

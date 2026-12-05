@@ -32,7 +32,7 @@ import { argoApp } from './everestoK8s';
 import { OWNER, PROTECTED_SYSTEMS, allowed, isProtected, appInfo, commit, readFile } from './everestoManage';
 import { REDIS_SECRET_NAMES, redisConfigured, redisProvision, redisRemove } from './everestoRedis';
 import { missingRequired, readEnvTemplate } from './everestoEnvTemplate';
-import { appDashboard } from './everestoGrafana';
+import { appDashboard, grafanaReadme } from './everestoGrafana';
 
 // public API of the deployment modules (callers import from here)
 export { NS_KEY, devHost, ns } from './everestoManifests';
@@ -121,6 +121,8 @@ export async function createDeployment(config: Config, repo: string, d: Deployme
     { path: 'deployment.json', content: `${JSON.stringify({ nsKey, port: d.port, memoryMi: d.memoryMi, replicas: d.replicas, healthPath: d.healthPath, publicUrl: d.publicUrl !== false, redis: !!d.redis, config: d.config, secrets: d.secrets.map(s => s.name) }, null, 2)}\n` },
     { path: 'docs/index.md', content: runbook(repo, project, false, nsKey) },
     // Grafana dashboard as code: the access sync imports it into org <space> (edit it here, not in Grafana)
+    // the folder always exists (README: how to add dashboards); the standard dashboard when the checkbox is on
+    { path: 'grafana/README.md', content: grafanaReadme(repo, project) },
     ...(d.grafana !== false ? [{ path: 'grafana/dashboard.json', content: `${JSON.stringify(appDashboard(repo, nsKey), null, 2)}\n` }] : []),
     { path: 'mkdocs.yml', content: mkdocs(repo) },
     { path: 'README.md', content: `# ${gitops}\n\nRunbook: docs/index.md (Tech Docs tab in Backstage).\n\nCD of [${repo}](https://github.com/${OWNER}/${repo}) (project **${project}**), managed by Backstage.\n\n- **dev** (\`apps/dev\`, ns \`${ns(project, 'dev')}\`): Backstage "Deploy" sets the image tag → Sync in ArgoCD.\n- **prod** (\`apps/prod\`, ns \`${ns(project, 'prod')}\`): created by the first "Promote to prod" (PR) → Sync in ArgoCD.\n- Secrets: Infisical project \`${inf.project}\` (dev / prod), via ESO. Never in this repo.\n` },
