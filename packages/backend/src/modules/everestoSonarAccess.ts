@@ -54,146 +54,173 @@ export function diff(want: Record<string, string[]>, have: Record<string, string
 
 type Report = { actions: string[]; warnings: string[] };
 
+type SonarApi = ReturnType<typeof sonarApi>;
+type Membership = { id: string; userId: string };
+type SyncCtx = {
+  api: SonarApi;
+  call: SonarApi['call'];
+  out: Report;
+  dryRun: boolean;
+  act: (what: string, fn: () => Promise<{ ok: boolean; status: number }>) => Promise<void>;
+  byGithub: Map<string, { id: string; login: string }>;
+  botLogin?: string;
+};
+
+/** The token's own user keeps Browse on every private project (Quality tab, pipeline card). */
+async function botBrowse(ctx: SyncCtx, key: string) {
+  const { botLogin } = ctx;
+  if (!botLogin) return;
+  const r = await ctx.call('GET', `/api/permissions/users?projectKey=${encodeURIComponent(key)}&q=${encodeURIComponent(botLogin)}&ps=20`);
+  const perms: string[] = ((r.json?.users ?? []) as any[]).find(u => u.login === botLogin)?.permissions ?? [];
+  if (perms.includes('user')) return;
+  await ctx.act(`${key}: give ${botLogin} Browse (Backstage reads its measures)`, () => ctx.api.post('/api/permissions/add_user', { projectKey: key, login: botLogin, permission: 'user' }));
+}
+
+const findGroup = async (ctx: SyncCtx, name: string) => {
+  const r = await ctx.call('GET', `/api/v2/authorizations/groups?q=${encodeURIComponent(name)}&pageSize=50`);
+  return ((r.json?.groups ?? []) as any[]).find(x => x.name === name)?.id as string | undefined;
+};
+
+/** The group's id — created when missing (unless `create` is false; undefined in a dry run). */
+async function groupId(ctx: SyncCtx, name: string, create: boolean): Promise<string | undefined> {
+  const id = await findGroup(ctx, name);
+  if (id || !create) return id;
+  await ctx.act(`create group ${name}`, () => ctx.call('POST', '/api/v2/authorizations/groups', { name, description: 'Managed by Backstage (DevOps Space role) — do not edit by hand' }));
+  if (ctx.dryRun) return undefined;
+  return findGroup(ctx, name);
+}
+
+const memberships = async (ctx: SyncCtx, id: string) =>
+  ((await ctx.call('GET', `/api/v2/authorizations/group-memberships?groupId=${id}&pageSize=500`)).json?.groupMemberships ?? []) as Membership[];
+
+const loginByUserId = (ctx: SyncCtx) => new Map([...ctx.byGithub.entries()].map(([login, u]) => [u.id, login]));
+
+/** One managed group = exactly these GitHub logins (non-GitHub accounts are left alone, with a warning). */
+async function syncMembers(ctx: SyncCtx, group: string, logins: string[]) {
+  const id = await groupId(ctx, group, true);
+  const want = logins.filter(l => ctx.byGithub.has(l));
+  const notYet = logins.filter(l => !ctx.byGithub.has(l));
+  if (notYet.length && ctx.byGithub.size) ctx.out.warnings.push(`SonarQube: ${notYet.join(', ')} (${group}) — after their first SonarQube login`);
+  if (!id) {
+    for (const l of want) ctx.out.actions.push(`SonarQube: add ${l} to ${group}`);
+    return;
+  }
+  const current = await memberships(ctx, id);
+  const loginOfUser = loginByUserId(ctx);
+  const have = current.map(m => loginOfUser.get(m.userId) ?? `#${m.userId}`);
+  const { add, remove } = diff({ [group]: want }, { [group]: have });
+  for (const [, l] of add) await ctx.act(`add ${l} to ${group}`, () => ctx.call('POST', '/api/v2/authorizations/group-memberships', { groupId: id, userId: ctx.byGithub.get(l)!.id }));
+  for (const [, l] of remove.filter(([, x]) => !x.startsWith('#'))) { // a non-GitHub account in a managed group: left alone (warned below)
+    const m = current.find(x => loginOfUser.get(x.userId) === l)!;
+    await ctx.act(`remove ${l} from ${group}`, () => ctx.call('DELETE', `/api/v2/authorizations/group-memberships/${m.id}`));
+  }
+  if (have.some(l => l.startsWith('#'))) ctx.out.warnings.push(`SonarQube: ${group} has a non-GitHub account — remove it by hand if unwanted`);
+}
+
+/** owner → sonar-administrators. Removes GitHub accounts no longer owners; local accounts (admin) always stay. */
+async function syncAdmins(ctx: SyncCtx, owners: string[]) {
+  const adminsId = await groupId(ctx, 'sonar-administrators', false);
+  if (!adminsId) return;
+  const current = await memberships(ctx, adminsId);
+  const ids = new Set(current.map(m => m.userId));
+  for (const o of owners) {
+    const u = ctx.byGithub.get(o);
+    if (u && !ids.has(u.id)) await ctx.act(`add ${o} to sonar-administrators (owner)`, () => ctx.call('POST', '/api/v2/authorizations/group-memberships', { groupId: adminsId, userId: u.id }));
+  }
+  const ghOf = loginByUserId(ctx);
+  const githubAdmins = current.map(m => ghOf.get(m.userId)).filter((l): l is string => !!l); // local accounts: no GitHub login
+  for (const l of ownerRemovals(githubAdmins, owners)) {
+    const m = current.find(x => ghOf.get(x.userId) === l)!;
+    await ctx.act(`remove ${l} from sonar-administrators (no longer in platform-team)`, () => ctx.call('DELETE', `/api/v2/authorizations/group-memberships/${m.id}`));
+  }
+}
+
+const groupPermissions = async (ctx: SyncCtx, key: string) =>
+  ((await ctx.call('GET', `/api/permissions/groups?projectKey=${encodeURIComponent(key)}&ps=100`)).json?.groups ?? []) as any[];
+
+/** One project of a space: private, Browse for the bot, group permissions = the space's roles (+ owner). */
+async function syncSpaceProject(ctx: SyncCtx, space: Space, key: string) {
+  const proj = await ctx.call('GET', `/api/projects/search?projects=${encodeURIComponent(key)}`);
+  const p = ((proj.json?.components ?? []) as any[])[0];
+  if (!p) { ctx.out.warnings.push(`SonarQube: project ${key} (${space.name}) does not exist yet — created by its first CI run`); return; }
+  if (p.visibility !== 'private') await ctx.act(`make ${key} private`, () => ctx.api.post('/api/projects/update_visibility', { project: key, visibility: 'private' }));
+  await botBrowse(ctx, key);
+  const have = Object.fromEntries((await groupPermissions(ctx, key)).map(g => [g.name, (g.permissions ?? []) as string[]]));
+  // owner (sonar-administrators) always has full rights — a private project must stay visible to the platform team
+  const want: Record<string, string[]> = { ...desiredProjectPermissions(space), 'sonar-administrators': ADMIN, 'sonar-users': [] };
+  const { add, remove } = diff(want, have);
+  for (const [g, perm] of add) await ctx.act(`${key}: give ${g} ${perm}`, () => ctx.api.post('/api/permissions/add_group', { projectKey: key, groupName: g, permission: perm }));
+  for (const [g, perm] of remove.filter(([, x]) => ALL_PERMS.includes(x))) {
+    await ctx.act(`${key}: take ${perm} from ${g}`, () => ctx.api.post('/api/permissions/remove_group', { projectKey: key, groupName: g, permission: perm }));
+  }
+}
+
+/** A project of NO space: private, only the owner (sonar-administrators) + the bot. */
+async function syncOrphanProject(ctx: SyncCtx, p: any) {
+  if (p.visibility !== 'private') await ctx.act(`make ${p.key} private (no DevOps Space → owner only)`, () => ctx.api.post('/api/projects/update_visibility', { project: p.key, visibility: 'private' }));
+  await botBrowse(ctx, p.key);
+  const groups = await groupPermissions(ctx, p.key);
+  const admins: string[] = groups.find(g => g.name === 'sonar-administrators')?.permissions ?? [];
+  for (const perm of ADMIN.filter(x => !admins.includes(x))) {
+    await ctx.act(`${p.key}: give sonar-administrators ${perm} (owner sees everything)`, () => ctx.api.post('/api/permissions/add_group', { projectKey: p.key, groupName: 'sonar-administrators', permission: perm }));
+  }
+  const su: string[] = groups.find(g => g.name === 'sonar-users')?.permissions ?? [];
+  for (const perm of su.filter(x => ALL_PERMS.includes(x))) {
+    await ctx.act(`${p.key}: take ${perm} from sonar-users (no DevOps Space)`, () => ctx.api.post('/api/permissions/remove_group', { projectKey: p.key, groupName: 'sonar-users', permission: perm }));
+  }
+}
+
+/** Global settings: only Backstage creates projects; new projects private by default. */
+async function syncGlobal(ctx: SyncCtx) {
+  const glob = await ctx.call('GET', '/api/permissions/groups?ps=100');
+  const usersGlobal: string[] = ((glob.json?.groups ?? []) as any[]).find(g => g.name === 'sonar-users')?.permissions ?? [];
+  if (usersGlobal.includes('provisioning')) {
+    await ctx.act('take "Create Projects" from sonar-users (Backstage creates projects)', () => ctx.api.post('/api/permissions/remove_group', { groupName: 'sonar-users', permission: 'provisioning' }));
+  }
+  const def = await ctx.call('GET', '/api/settings/values?keys=projects.default.visibility');
+  const defVis = ((def.json?.settings ?? []) as any[]).find(x => x.key === 'projects.default.visibility')?.value;
+  if (defVis !== 'private') {
+    await ctx.act('new projects private by default', () => ctx.api.post('/api/projects/update_default_visibility', { projectVisibility: 'private' }));
+  }
+}
+
+/** Users who logged in with GitHub: github login (lowercase) → SonarQube user. */
+const githubUsers = (users: any[]) => new Map<string, { id: string; login: string }>(users
+  .filter(u => u.externalProvider === 'github' && u.externalLogin)
+  .map(u => [String(u.externalLogin).toLowerCase(), { id: u.id, login: u.login }]));
+
 export async function syncSonarAccess(config: Config, spaces: Space[], dryRun: boolean, owners: string[]): Promise<Report> {
   const out: Report = { actions: [], warnings: [] };
-  let api: ReturnType<typeof sonarApi>;
+  let api: SonarApi;
   try { api = sonarApi(config); } catch { out.warnings.push('SonarQube: not configured — skipped'); return out; }
   const { call } = api;
-  const act = async (what: string, fn: () => Promise<{ ok: boolean; status: number }>) => {
+  const act: SyncCtx['act'] = async (what, fn) => {
     out.actions.push(`SonarQube: ${what}`);
     if (dryRun) return;
     const r = await fn();
     if (!r.ok) out.warnings.push(`SonarQube: ${what} failed (HTTP ${r.status})`);
   };
 
-  // users who logged in with GitHub: github login (lowercase) → SonarQube user
   const users = await call('GET', '/api/v2/users-management/users?pageSize=500&active=true');
   if (!users.ok) { out.warnings.push(`SonarQube: cannot list users (HTTP ${users.status}) — is the token an admin token?`); return out; }
-  const byGithub = new Map<string, { id: string; login: string }>();
-  for (const u of (users.json?.users ?? []) as any[]) {
-    if (u.externalProvider === 'github' && u.externalLogin) byGithub.set(String(u.externalLogin).toLowerCase(), { id: u.id, login: u.login });
-  }
-  // the token's own user — must keep Browse on every private project (Quality tab, pipeline card)
+  const byGithub = githubUsers((users.json?.users ?? []) as any[]);
   const me = await call('GET', '/api/users/current');
   const botLogin: string | undefined = me.ok ? me.json?.login : undefined;
   if (!botLogin) out.warnings.push('SonarQube: cannot tell which user the token belongs to — Backstage may not read private projects');
-  const botBrowse = async (key: string, perms: string[]) => {
-    if (botLogin && !perms.includes('user')) {
-      await act(`${key}: give ${botLogin} Browse (Backstage reads its measures)`, () => api.post('/api/permissions/add_user', { projectKey: key, login: botLogin, permission: 'user' }));
-    }
-  };
-  const userPerms = async (key: string): Promise<string[]> => {
-    if (!botLogin) return [];
-    const r = await call('GET', `/api/permissions/users?projectKey=${encodeURIComponent(key)}&q=${encodeURIComponent(botLogin)}&ps=20`);
-    return ((r.json?.users ?? []) as any[]).find(u => u.login === botLogin)?.permissions ?? [];
-  };
-
   if (!byGithub.size) out.warnings.push('SonarQube: nobody has logged in with GitHub yet (or GitHub login is not enabled) — memberships follow after the first login');
+  const ctx: SyncCtx = { api, call, out, dryRun, act, byGithub, botLogin };
 
-  const groupId = async (name: string, create: boolean): Promise<string | undefined> => {
-    const r = await call('GET', `/api/v2/authorizations/groups?q=${encodeURIComponent(name)}&pageSize=50`);
-    const g = ((r.json?.groups ?? []) as any[]).find(x => x.name === name);
-    if (g) return g.id;
-    if (!create) return undefined;
-    await act(`create group ${name}`, () => call('POST', '/api/v2/authorizations/groups', { name, description: 'Managed by Backstage (DevOps Space role) — do not edit by hand' }));
-    if (dryRun) return undefined;
-    const again = await call('GET', `/api/v2/authorizations/groups?q=${encodeURIComponent(name)}&pageSize=50`);
-    return ((again.json?.groups ?? []) as any[]).find(x => x.name === name)?.id;
-  };
-
-  const syncMembers = async (group: string, logins: string[], create = true) => {
-    const id = await groupId(group, create);
-    const want = logins.filter(l => byGithub.has(l));
-    const notYet = logins.filter(l => !byGithub.has(l));
-    if (notYet.length && byGithub.size) out.warnings.push(`SonarQube: ${notYet.join(', ')} (${group}) — after their first SonarQube login`);
-    if (!id) {
-      for (const l of want) out.actions.push(`SonarQube: add ${l} to ${group}`);
-      return;
-    }
-    const mem = await call('GET', `/api/v2/authorizations/group-memberships?groupId=${id}&pageSize=500`);
-    const memberships = (mem.json?.groupMemberships ?? []) as { id: string; userId: string }[];
-    const loginOfUser = new Map([...byGithub.entries()].map(([login, u]) => [u.id, login]));
-    const have = memberships.map(m => loginOfUser.get(m.userId) ?? `#${m.userId}`);
-    const { add, remove } = diff({ [group]: want }, { [group]: have });
-    for (const [, l] of add) await act(`add ${l} to ${group}`, () => call('POST', '/api/v2/authorizations/group-memberships', { groupId: id, userId: byGithub.get(l)!.id }));
-    for (const [, l] of remove) {
-      if (l.startsWith('#')) continue; // a non-GitHub account in a managed group: left alone (warned below)
-      const m = memberships.find(x => loginOfUser.get(x.userId) === l)!;
-      await act(`remove ${l} from ${group}`, () => call('DELETE', `/api/v2/authorizations/group-memberships/${m.id}`));
-    }
-    if (have.some(l => l.startsWith('#'))) out.warnings.push(`SonarQube: ${group} has a non-GitHub account — remove it by hand if unwanted`);
-  };
-
-  // owner → sonar-administrators. Removes GitHub accounts no longer owners; local accounts (admin) always stay.
-  const adminsId = await groupId('sonar-administrators', false);
-  if (adminsId) {
-    const mem = await call('GET', `/api/v2/authorizations/group-memberships?groupId=${adminsId}&pageSize=500`);
-    const memberships = (mem.json?.groupMemberships ?? []) as { id: string; userId: string }[];
-    const ids = new Set(memberships.map(m => m.userId));
-    for (const o of owners) {
-      const u = byGithub.get(o);
-      if (u && !ids.has(u.id)) await act(`add ${o} to sonar-administrators (owner)`, () => call('POST', '/api/v2/authorizations/group-memberships', { groupId: adminsId, userId: u.id }));
-    }
-    const ghOf = new Map([...byGithub.entries()].map(([login, u]) => [u.id, login]));
-    const githubAdmins = memberships.map(m => ghOf.get(m.userId)).filter((l): l is string => !!l); // local accounts: no GitHub login
-    for (const l of ownerRemovals(githubAdmins, owners)) {
-      const m = memberships.find(x => ghOf.get(x.userId) === l)!;
-      await act(`remove ${l} from sonar-administrators (no longer in platform-team)`, () => call('DELETE', `/api/v2/authorizations/group-memberships/${m.id}`));
-    }
-  }
-
+  await syncAdmins(ctx, owners);
   for (const space of spaces) {
-    for (const [group, logins] of Object.entries(desiredGroups(space))) await syncMembers(group, logins);
-
-    for (const key of space.sonarProjects ?? []) {
-      const proj = await call('GET', `/api/projects/search?projects=${encodeURIComponent(key)}`);
-      const p = ((proj.json?.components ?? []) as any[])[0];
-      if (!p) { out.warnings.push(`SonarQube: project ${key} (${space.name}) does not exist yet — created by its first CI run`); continue; }
-      if (p.visibility !== 'private') await act(`make ${key} private`, () => api.post('/api/projects/update_visibility', { project: key, visibility: 'private' }));
-      await botBrowse(key, await userPerms(key));
-      const perms = await call('GET', `/api/permissions/groups?projectKey=${encodeURIComponent(key)}&ps=100`);
-      const have = Object.fromEntries(((perms.json?.groups ?? []) as any[]).map(g => [g.name, (g.permissions ?? []) as string[]]));
-      // owner (sonar-administrators) always has full rights — a private project must stay visible to the platform team
-      const want: Record<string, string[]> = { ...desiredProjectPermissions(space), 'sonar-administrators': ADMIN, 'sonar-users': [] };
-      const { add, remove } = diff(want, have);
-      for (const [g, perm] of add) await act(`${key}: give ${g} ${perm}`, () => api.post('/api/permissions/add_group', { projectKey: key, groupName: g, permission: perm }));
-      for (const [g, perm] of remove) {
-        if (!ALL_PERMS.includes(perm)) continue;
-        await act(`${key}: take ${perm} from ${g}`, () => api.post('/api/permissions/remove_group', { projectKey: key, groupName: g, permission: perm }));
-      }
-    }
+    for (const [group, logins] of Object.entries(desiredGroups(space))) await syncMembers(ctx, group, logins);
+    for (const key of space.sonarProjects ?? []) await syncSpaceProject(ctx, space, key);
   }
-  // only Backstage creates projects (Create pipeline) — logged-in users may not create their own
-  const glob = await call('GET', '/api/permissions/groups?ps=100');
-  const usersGlobal = ((glob.json?.groups ?? []) as any[]).find(g => g.name === 'sonar-users')?.permissions ?? [];
-  if ((usersGlobal as string[]).includes('provisioning')) {
-    await act('take "Create Projects" from sonar-users (Backstage creates projects)', () => api.post('/api/permissions/remove_group', { groupName: 'sonar-users', permission: 'provisioning' }));
-  }
-
-  // projects of NO space: private, only the owner (sonar-administrators) — and new projects private by default
+  // projects of NO space: private, only the owner — and new projects private by default
   const inSpaces = new Set(spaces.flatMap(sp => sp.sonarProjects ?? []));
-  const def = await call('GET', '/api/settings/values?keys=projects.default.visibility');
-  const defVis = ((def.json?.settings ?? []) as any[]).find(x => x.key === 'projects.default.visibility')?.value;
-  if (defVis !== 'private') {
-    await act('new projects private by default', () => api.post('/api/projects/update_default_visibility', { projectVisibility: 'private' }));
-  }
+  await syncGlobal(ctx);
   const all = await call('GET', '/api/projects/search?ps=500');
   if (!all.ok) out.warnings.push(`SonarQube: cannot list projects (HTTP ${all.status})`);
-  for (const p of (all.json?.components ?? []) as any[]) {
-    if (inSpaces.has(p.key)) continue;
-    if (p.visibility !== 'private') await act(`make ${p.key} private (no DevOps Space → owner only)`, () => api.post('/api/projects/update_visibility', { project: p.key, visibility: 'private' }));
-    await botBrowse(p.key, await userPerms(p.key));
-    const perms = await call('GET', `/api/permissions/groups?projectKey=${encodeURIComponent(p.key)}&ps=100`);
-    const admins = ((perms.json?.groups ?? []) as any[]).find(g => g.name === 'sonar-administrators')?.permissions ?? [];
-    for (const perm of ADMIN.filter(x => !(admins as string[]).includes(x))) {
-      await act(`${p.key}: give sonar-administrators ${perm} (owner sees everything)`, () => api.post('/api/permissions/add_group', { projectKey: p.key, groupName: 'sonar-administrators', permission: perm }));
-    }
-    const su = ((perms.json?.groups ?? []) as any[]).find(g => g.name === 'sonar-users')?.permissions ?? [];
-    for (const perm of su as string[]) {
-      if (!ALL_PERMS.includes(perm)) continue;
-      await act(`${p.key}: take ${perm} from sonar-users (no DevOps Space)`, () => api.post('/api/permissions/remove_group', { projectKey: p.key, groupName: 'sonar-users', permission: perm }));
-    }
-  }
+  for (const p of ((all.json?.components ?? []) as any[]).filter(x => !inSpaces.has(x.key))) await syncOrphanProject(ctx, p);
   return out;
 }
 
