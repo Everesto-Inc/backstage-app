@@ -93,7 +93,7 @@ sequenceDiagram
   participant RD as Redis (shared)
   participant INF as Infisical
   participant GH as GitHub
-  participant GOB as gitops-backstage
+  participant GOB as Platform_Ops
   participant AR as ArgoCD
   participant K as K3s
   M->>BE: POST /apps/<repo>/deployment {short name, port, secrets, config, redis?, public URL?}
@@ -171,7 +171,7 @@ flowchart LR
   SYNC --> T[GitHub teams<br/>space-developers: push · -maintainers: maintain]
   SYNC --> R[ruleset everesto-main<br/>PR only, no force-push]
   SYNC --> CO[CODEOWNERS<br/>apps/prod → managers]
-  SYNC --> AR[argocd-rbac-cm in gitops-backstage<br/>dev sync: developers · prod: managers]
+  SYNC --> AR[argocd-rbac-cm in Platform_Ops<br/>dev sync: developers · prod: managers]
   SYNC --> SQ[SonarQube groups + private projects]
 ```
 

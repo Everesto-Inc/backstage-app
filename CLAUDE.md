@@ -3,7 +3,7 @@
 > Backstage developer portal for the everesto.live platform — https://backstage.everesto.live
 > Parent `oracle/CLAUDE.md` applies (free tier only, ARM images, ArgoCD deploys everything).
 > Deployment manifests live in the sibling repo `../backstage-app-gitops/` (public — no secrets, no internal IPs).
-> `../gitops-backstage/` is the PLATFORM gitops repo (tenant files, ArgoCD config, secret store) — not Backstage's deployment.
+> `../Platform_Ops/` is the PLATFORM gitops repo (tenant files, ArgoCD config, secret store) — not Backstage's deployment.
 
 ---
 
@@ -161,7 +161,7 @@ Inside a space, Backstage **Software Template**:
 **Create pipeline** (developers+): repo `<name>` from a skeleton (Python / Java / repository only) with Dockerfile,
 Loop CI (tests → Gitleaks → [Semgrep] → [SonarQube] → image build + Trivy → push ghcr.io on main), docs, catalog entry,
 app-registry entry. **Create deployment** (maintainers+): Infisical project `<app>-gitops`, repo `<app>-gitops`,
-tenant file in gitops-backstage (ArgoCD app, secret store, guardrails). Details: §12.
+tenant file in Platform_Ops (ArgoCD app, secret store, guardrails). Details: §12.
 
 ## 6. Mapping onto Backstage
 
@@ -215,7 +215,7 @@ Org data lives in the private repo `Everesto-Inc/everesto-catalog` (sibling fold
    1 `ClusterSecretStore infisical-<flower>` restricted by `conditions` to the space's namespace,
    login secret in ns `external-secrets` (platform only). Per **app**: 1 folder + 1 ExternalSecret.
    The "create space" template provisions all of it via the Infisical API. Backstage itself is
-   the first instance (`gitops-backstage/platform/cluster-secret-store.yaml`).
+   the first instance (`Platform_Ops/platform/cluster-secret-store.yaml`).
    Check later: ESO Kubernetes Auth for Infisical → no client secrets to manage at all.
 6. **Node placement:**
 
@@ -229,7 +229,7 @@ Org data lives in the private repo `Everesto-Inc/everesto-catalog` (sibling fold
    it — namespace budget above the worker's **1536 Mi** max (the 4 GB node also holds the OS and Backstage) — goes
    to the **control-plane**, with its own capped quota (max **3 GiB**) and `nodeSelector:
    {node-role.kubernetes.io/control-plane: "true"}`. The cap protects K3s / AWX / ArgoCD: an app over it is
-   OOM-killed, not the platform. Only platform-team decides it (tenant file in gitops-backstage).
+   OOM-killed, not the platform. Only platform-team decides it (tenant file in Platform_Ops).
    Today: **agency** (`dev-agency`, 6 services, 3 GiB; measured idle ≈ 0.95 GB on 2026-11-25).
 
    Node label set by ansible `01_v2_join_k3s_workers.yml`; templates write
@@ -299,7 +299,7 @@ Org data lives in the private repo `Everesto-Inc/everesto-catalog` (sibling fold
   ResourceQuota = app × (replicas + 1) + 128 Mi (max 1536 Mi on the argocd worker; bigger apps → control-plane,
   max 3 GiB, see §9.6), LimitRange, NetworkPolicy (no traffic from other
   tenants), no NodePort/LoadBalancer/volumes. Tenant ArgoCD projects may only create app kinds.
-- **Platform project** `gitops-backstage/platform/appproject-platform.yaml` is NOT synced by ArgoCD: after changing it,
+- **Platform project** `Platform_Ops/platform/appproject-platform.yaml` is NOT synced by ArgoCD: after changing it,
   `sudo kubectl apply -f` it on the control-plane — else `platform-tenants` fails with "synchronization tasks are not valid".
 - **Hand-edited deployments** (until "Import deployment"): `agency-backend` (6 services, control-plane, 3 GiB). Don't use
   Backstage Deploy / Promote / Delete on it — they assume one image and would reset the tenant file to 1536 Mi.

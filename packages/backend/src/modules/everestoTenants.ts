@@ -6,11 +6,11 @@ import { err } from './everestoCommon';
 import { Config } from '@backstage/config';
 import { infisical } from './everestoInfisical';
 // ---------- tenants (app-of-apps): Backstage writes the ArgoCD objects to git, ArgoCD creates them ----------
-// gitops-backstage/platform/tenants/<space>/<app>.yaml  → watched by the root Application "platform-tenants"
+// Platform_Ops/platform/tenants/<space>/<app>.yaml  → watched by the root Application "platform-tenants"
 // (applied ONCE by the owner). The ESO login of each app lives in Infisical project "platform-eso" (written by
 // Backstage, read by ESO via store infisical-platform-eso, only into namespace external-secrets) — no human sees it.
 
-export const PLATFORM_REPO = 'gitops-backstage';
+export const PLATFORM_REPO = 'Platform_Ops';
 export const PLATFORM_ESO = 'platform-eso';
 export const loginKey = (repo: string, part: 'CLIENT_ID' | 'CLIENT_SECRET') => `${repo.toUpperCase().replaceAll('-', '_')}_${part}`;
 
@@ -90,7 +90,7 @@ spec:
       secretsScope: { projectSlug: ${esoSlug}, environmentSlug: prod, secretsPath: / }
 `;
 
-/** Write (content) or remove (null) the tenant file of an app in gitops-backstage. One commit, retried once on a race. */
+/** Write (content) or remove (null) the tenant file of an app in Platform_Ops. One commit, retried once on a race. */
 export async function writeTenant(token: string, project: string, repo: string, content: string | null, message: string, url: string, esoSlug = '') {
   const files: { path: string; content: string | null }[] = [{ path: `platform/tenants/${project}/${repo}.yaml`, content }];
   if (content !== null) {

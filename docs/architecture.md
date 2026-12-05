@@ -26,7 +26,7 @@ flowchart TB
   BE -->|ACL users per app| RD[(Redis · tools VM)]
   BE -->|TLS, pinned CA| PG[(PostgreSQL · GCP VM<br/>one schema per plugin)]
   BE -.->|read-only ServiceAccount| K8S[K3s API]
-  BE -->|tenant files, ArgoCD roles| GOB[gitops-backstage repo]
+  BE -->|tenant files, ArgoCD roles| GOB[Platform_Ops repo]
   GOB --> ARGO[ArgoCD] --> K8S
 ```
 

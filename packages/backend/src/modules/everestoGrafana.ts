@@ -6,7 +6,7 @@
  *                      backstage-app-gitops/grafana/*.json) are imported here too, folder "platform".
  *   org <space>        one per DevOps Space, created here:
  *     datasource       "Prometheus" (uid prometheus) → prom-label-proxy → every query gets namespace=~<the space's
- *                      namespaces> forced in (namespaces = platform/tenants/<space>/*.yaml in gitops-backstage).
+ *                      namespaces> forced in (namespaces = platform/tenants/<space>/*.yaml in Platform_Ops).
  *                      Free Grafana has no per-datasource permissions — the proxy is what keeps spaces apart.
  *     members          owners (platform-team) Admin · managers, maintainers Editor (Explore, scoped by the proxy)
  *                      · developers, viewers Viewer. Matched by GitHub login; someone who never logged in to Grafana
@@ -192,7 +192,7 @@ async function dashboardFiles(token: string, gitops: string): Promise<[string, s
   return out;
 }
 
-/** Tenant files of a space in gitops-backstage (platform/tenants/<space>/<app>.yaml). */
+/** Tenant files of a space in Platform_Ops (platform/tenants/<space>/<app>.yaml). */
 async function tenantTexts(token: string, space: string): Promise<string[]> {
   const dir = await gh(token, 'GET', `/repos/${OWNER}/${PLATFORM_REPO}/contents/platform/tenants/${space}?ref=main`);
   if (!dir.ok || !Array.isArray(dir.json)) return [];

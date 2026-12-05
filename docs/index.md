@@ -5,7 +5,7 @@
 
 **URL:** <https://backstage.everesto.live> · **Code:** `Everesto-Inc/backstage-app` · **Deployed by:**
 `Everesto-Inc/backstage-app-gitops` ([its docs](/catalog/default/resource/backstage-app-gitops/docs)) · **Platform
-gitops:** `Everesto-Inc/gitops-backstage` (tenant files, ArgoCD config) · **Org data:** `Everesto-Inc/everesto-catalog` (private)
+gitops:** `Everesto-Inc/Platform_Ops` (tenant files, ArgoCD config) · **Org data:** `Everesto-Inc/everesto-catalog` (private)
 
 ## What it is, in one paragraph
 
@@ -26,7 +26,7 @@ flowchart LR
   BS -->|projects, groups| SQ[SonarQube]
   BS -->|ACL users| RD[(Redis)]
   GH -->|Loop CI| IMG[(ghcr.io images)]
-  BS -->|tenant files| GO[gitops-backstage<br/>+ app-gitops repos]
+  BS -->|tenant files| GO[Platform_Ops<br/>+ app-gitops repos]
   GO -->|watched by| ARGO[ArgoCD]
   ARGO -->|creates| K3S[K3s cluster]
   INF -->|ESO pulls secrets| K3S

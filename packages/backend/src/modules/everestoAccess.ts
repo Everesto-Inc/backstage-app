@@ -18,6 +18,7 @@ import { membersOf, when } from './everestoCommon';
 import { Config } from '@backstage/config';
 import { gh, githubToken } from './everestoActions';
 import { OWNER, commit, readFile } from './everestoManage';
+import { PLATFORM_REPO } from './everestoTenants';
 
 type Perm = 'pull' | 'push' | 'maintain';
 const ROLES = ['developers', 'maintainers', 'managers'] as const; // owner = platform-team = org owners
@@ -286,14 +287,14 @@ async function syncPlatformTeam(ctx: SyncCtx, platformTeam: string[]) {
   }
 }
 
-/** ArgoCD roles: gitops-backstage/platform/argocd-config/argocd-rbac-cm.yaml (synced by ArgoCD app platform-argocd-config). */
+/** ArgoCD roles: Platform_Ops/platform/argocd-config/argocd-rbac-cm.yaml (synced by ArgoCD app platform-argocd-config). */
 async function syncArgoRoles(ctx: SyncCtx, spaces: Space[]) {
   const rbacPath = 'platform/argocd-config/argocd-rbac-cm.yaml';
   const want = argoRbacConfigMap(spaces.map(sp => sp.name));
-  const cur = await gh(ctx.token, 'GET', `/repos/${OWNER}/gitops-backstage/contents/${rbacPath}?ref=main`);
+  const cur = await gh(ctx.token, 'GET', `/repos/${OWNER}/${PLATFORM_REPO}/contents/${rbacPath}?ref=main`);
   const have = cur.ok ? Buffer.from(cur.json.content, 'base64').toString('utf8') : undefined;
   if (have === want) return;
-  await ctx.act(`update ArgoCD roles (${rbacPath}) for spaces ${spaces.map(sp => sp.name).join(', ')}`, () => gh(ctx.token, 'PUT', `/repos/${OWNER}/gitops-backstage/contents/${rbacPath}`, {
+  await ctx.act(`update ArgoCD roles (${rbacPath}) for spaces ${spaces.map(sp => sp.name).join(', ')}`, () => gh(ctx.token, 'PUT', `/repos/${OWNER}/${PLATFORM_REPO}/contents/${rbacPath}`, {
     message: 'argocd: roles per DevOps Space (Backstage access sync)', content: Buffer.from(want).toString('base64'), branch: 'main', ...(cur.ok ? { sha: cur.json.sha } : {}),
   }));
 }

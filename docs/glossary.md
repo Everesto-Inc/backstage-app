@@ -23,4 +23,4 @@
 | **scorecard** | Bronze / Silver / Gold standards per app, computed from CI, scanners, docs and deployments |
 | **status chain** | the CD tab's step-by-step "why isn't it running yet" |
 | **TechDocs** | the docs tab: MkDocs from a repo's `docs/`, built by Backstage |
-| **tenant file** | `gitops-backstage/platform/tenants/<space>/<app>.yaml` |
+| **tenant file** | `Platform_Ops/platform/tenants/<space>/<app>.yaml` |

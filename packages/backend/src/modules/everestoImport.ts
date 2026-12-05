@@ -26,7 +26,7 @@ import { LOOP, STACKS, Stack, Switches, ciYml, dependabotYml, runnerFor, testCom
 
 export const IMPORT_BRANCH = 'backstage/onboard-loop';
 /** Repos that are platform plumbing — never imported into a tenant space. */
-const PLATFORM_REPOS = new Set(['backstage-app', 'loop', 'gitops-backstage', 'backstage-app-gitops', 'everesto-catalog', '.github']);
+const PLATFORM_REPOS = new Set(['backstage-app', 'loop', 'Platform_Ops', 'backstage-app-gitops', 'everesto-catalog', '.github']);
 const NAME = /^[a-z0-9][a-z0-9-]{0,99}$/;
 
 export type ImportInput = Switches & { repo: string; stack: Stack; dependabot: boolean };

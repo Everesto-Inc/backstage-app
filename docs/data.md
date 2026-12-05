@@ -6,7 +6,7 @@ is the most important thing on this page.
 | Store | Owns | Written by | Why there |
 |---|---|---|---|
 | **everesto-catalog** (private git repo) | organisation: entities, spaces, roles, users, app → space registry | Backstage (GitHub App) + the owner | reviewable history, no extra database, survives a Backstage rebuild |
-| **gitops repos** (`gitops-backstage` = platform, `<app>-gitops` incl. `backstage-app-gitops`) | what runs in the cluster: tenants, guardrails, deployments, ArgoCD roles | Backstage + humans by PR | ArgoCD applies git; the cluster is a copy of git |
+| **gitops repos** (`Platform_Ops` = platform, `<app>-gitops` incl. `backstage-app-gitops`) | what runs in the cluster: tenants, guardrails, deployments, ArgoCD roles | Backstage + humans by PR | ArgoCD applies git; the cluster is a copy of git |
 | **PostgreSQL** (GCP VM, schema per plugin) | Backstage's *working* data: catalog cache, scaffolder tasks, search index, settings | Backstage plugins (their own migrations) | rebuildable from git + tools; never the source of truth |
 | **Tools** (GitHub, Infisical, SonarQube, Redis) | their own objects, kept in line by access sync | Backstage via APIs | each tool stays the system of record for its domain |
 
@@ -61,7 +61,7 @@ erDiagram
   APPPROJECT_SPACE ||--o{ ARGO_APPLICATION : "project <space>: own namespaces + repos only"
 ```
 
-- **Tenant file:** `gitops-backstage/platform/tenants/<space>/<repo>.yaml`, applied by the root app `platform-tenants`
+- **Tenant file:** `Platform_Ops/platform/tenants/<space>/<repo>.yaml`, applied by the root app `platform-tenants`
   (project `platform`). Tenants **cannot** change these guardrails — their ArgoCD project may only create app kinds.
 - **App files:** `<repo>-gitops/apps/<env>/` — the tenant's own manifests (they can edit them by PR).
 

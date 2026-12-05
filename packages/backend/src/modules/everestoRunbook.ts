@@ -35,7 +35,7 @@ export const setupCommands = (repo: string, project: string, hasProd: boolean, n
     },
     {
       n: 3, env: 'dev', title: 'Secret store for dev',
-      cmd: `# AUTOMATIC — committed to gitops-backstage/platform/tenants/${project}/${repo}.yaml, created by ArgoCD (root app platform-tenants).\nsudo kubectl get clustersecretstore infisical-${repo}-dev`,
+      cmd: `# AUTOMATIC — committed to Platform_Ops/platform/tenants/${project}/${repo}.yaml, created by ArgoCD (root app platform-tenants).\nsudo kubectl get clustersecretstore infisical-${repo}-dev`,
       creates: [`ClusterSecretStore infisical-${repo}-dev (cluster-wide)`],
       explain: `Tells ESO where dev secrets come from: Infisical project ${gitops}, environment dev, path /, using the login of step 2. Its condition allows ONLY namespace ${dev} to use it.`,
     },

@@ -1,7 +1,7 @@
 /**
  * GitHub topics of the PLATFORM repos = their catalog tags (part of the access sync, every 30 min).
  *
- * Platform entities (annotation everesto.live/protected: "true" — backstage-app, backstage-app-gitops, gitops-backstage,
+ * Platform entities (annotation everesto.live/protected: "true" — backstage-app, backstage-app-gitops, Platform_Ops,
  * loop) carry `metadata.tags` in the catalog; the sync makes the GitHub repo's topics exactly those tags, so the repos
  * are labelled the same way in Backstage and on GitHub. Tenant repos are left alone (their topics are the team's).
  * An entity without tags never wipes a repo's topics.

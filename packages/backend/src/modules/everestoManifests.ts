@@ -26,7 +26,7 @@ export type DeploymentInput = {
 export const kustomization = (image: string, tag: string, nsKey: string, env: Env, ingress = false) => `apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: ${ns(nsKey, env)}
-resources: [deployment.yaml, service.yaml, externalsecret.yaml${ingress ? ', ingress.yaml' : ''}]   # namespace, quota, network policy: platform (gitops-backstage)
+resources: [deployment.yaml, service.yaml, externalsecret.yaml${ingress ? ', ingress.yaml' : ''}]   # namespace, quota, network policy: platform (Platform_Ops)
 images:
   - name: ${image}
     newTag: ${tag}   # ${env === 'dev' ? 'changed by "Deploy" in Backstage' : 'changed by "Promote to prod" (PR)'} — then Sync in ArgoCD
@@ -106,7 +106,7 @@ export const quotaOf = (s: Size) => ({
 });
 
 /**
- * Platform guardrails of ONE app namespace — in the PLATFORM repo (gitops-backstage tenant file), applied by the
+ * Platform guardrails of ONE app namespace — in the PLATFORM repo (Platform_Ops tenant file), applied by the
  * platform project: tenants can't change or delete them (their ArgoCD project may not manage these kinds).
  */
 export const guardrails = (repo: string, project: string, env: Env, nsKey: string, size: Size) => {
@@ -202,7 +202,7 @@ spec:
 `;
 
 // What a tenant's own gitops repo may create: app objects only. Namespace, quota, limits, network policy and RBAC
-// are platform guardrails (tenant file in gitops-backstage) — a tenant can neither create nor delete them.
+// are platform guardrails (tenant file in Platform_Ops) — a tenant can neither create nor delete them.
 export const TENANT_KINDS = [
   ['apps', 'Deployment'], ['', 'Service'], ['', 'ConfigMap'], ['networking.k8s.io', 'Ingress'],
   ['external-secrets.io', 'ExternalSecret'], ['batch', 'CronJob'], ['batch', 'Job'],
