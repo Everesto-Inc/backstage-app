@@ -131,14 +131,8 @@ ${sw.sonarqube ? '- `sonar-project.properties` — SonarQube project key\n' : ''
 After merge: the app appears in ${space} in Backstage, CI publishes the image, then **Create deployment**.
 `;
 
-export async function importRepo(config: Config, space: string, input: ImportInput, refs: string[], who: string) {
-  const { repo } = input;
-  if (!NAME.test(space) || !NAME.test(repo)) throw err(400, 'invalid space or repo name');
-  if (!STACKS.includes(input.stack)) throw err(400, `stack must be one of ${STACKS.join(', ')}`);
-  if (!allowed(refs, space, [...ROLE.CREATE])) throw err(403, `only maintainers/managers of ${space} can import repositories`);
-  const token = await githubToken(config, OWNER);
-
-  // 1. checks
+/** Checks before anything changes: the repo exists, belongs to no space, is importable and uses `main`. */
+async function importTarget(token: string, repo: string) {
   const info = await gh(token, 'GET', `/repos/${OWNER}/${repo}`);
   if (info.status === 404) throw err(404, `${OWNER}/${repo} does not exist (transfer it to the org first)`);
   const registry = await readRegistry(token, true);
@@ -150,79 +144,109 @@ export async function importRepo(config: Config, space: string, input: ImportInp
     throw err(409, `${repo}'s default branch is "${base}" — rename it to "main" first (GitHub → Settings → General → Default branch → ✏️; `
       + 'for a case-only change like Main → main, rename twice: Main → main-tmp → main). Nothing was changed.');
   }
+  return { info, base };
+}
+
+/** The import branch, (re)created from the default branch. */
+async function importBranch(token: string, repo: string, base: string) {
+  const head = (await gh(token, 'GET', `/repos/${OWNER}/${repo}/git/ref/heads/${base}`)).json?.object?.sha;
+  if (!head) throw err(502, `cannot read ${repo}@${base}`);
+  const mk = await gh(token, 'POST', `/repos/${OWNER}/${repo}/git/refs`, { ref: `refs/heads/${IMPORT_BRANCH}`, sha: head });
+  if (mk.ok) return;
+  const reset = await gh(token, 'PATCH', `/repos/${OWNER}/${repo}/git/refs/heads/${IMPORT_BRANCH}`, { sha: head, force: true });
+  if (!reset.ok) throw err(502, `cannot create branch ${IMPORT_BRANCH} (${mk.status}/${reset.status})`);
+}
+
+const decoded = (b64?: string) => (b64 ? Buffer.from(b64, 'base64').toString('utf8') : undefined);
+
+/** Pure: sonar-project.properties with this repo's project key (kept, replaced or added). */
+const withProjectKey = (text: string, repo: string) => (/^sonar\.projectKey=/m.test(text)
+  ? text.replace(/^sonar\.projectKey=.*$/m, `sonar.projectKey=${repo}`)
+  : `sonar.projectKey=${repo}\n${text}`);
+
+/** The one commit of the import: Loop ci.yml, catalog-info.yaml, old workflows removed, Sonar / Dependabot files. */
+async function importFiles(token: string, repo: string, base: string, space: string, input: ImportInput, info: any) {
+  const contents = (path: string) => gh(token, 'GET', `/repos/${OWNER}/${repo}/contents/${path}?ref=${base}`);
+  const workflows = ((await contents('.github/workflows')).json ?? []) as any[];
+  const removed = (Array.isArray(workflows) ? workflows : []).map(f => String(f.path)).filter(p => /\.ya?ml$/.test(p) && p !== '.github/workflows/ci.yml');
+  const hadCatalog = (await contents('catalog-info.yaml')).ok;
+  const hasDocs = (await contents('mkdocs.yml')).ok;
+  const hasNpm = (await contents('package.json')).ok;
+  // a repo that already runs Loop keeps its own test command (else Docker-stack tests would silently stop)
+  const testCommand = testCommandOf(decoded((await contents('.github/workflows/ci.yml')).json?.content));
+  const files: { path: string; content: string | null }[] = [
+    { path: '.github/workflows/ci.yml', content: ciYml(repo, input.stack, input, runnerFor(!info.private), testCommand) },
+    { path: 'catalog-info.yaml', content: catalogInfo(repo, space, String(info.description ?? ''), input, hasDocs) },
+    ...removed.map(path => ({ path, content: null })),
+  ];
+  if (input.sonarqube) {
+    const text = decoded((await contents('sonar-project.properties')).json?.content) ?? '';
+    files.push({ path: 'sonar-project.properties', content: withProjectKey(text, repo) });
+  }
+  if (input.dependabot) files.push({ path: '.github/dependabot.yml', content: dependabotYml(input.stack, { npm: hasNpm }) });
+  return { files, removed, hadCatalog };
+}
+
+/** The onboarding pull request (an open one is reused) → its URL. */
+async function importPullRequest(token: string, repo: string, base: string, space: string, input: ImportInput, removed: string[], hadCatalog: boolean) {
+  const pr = await gh(token, 'POST', `/repos/${OWNER}/${repo}/pulls`, {
+    title: `Onboard to Backstage space ${space} (Loop ${LOOP.version})`, head: IMPORT_BRANCH, base, body: prBody(repo, space, input, removed, hadCatalog),
+  });
+  if (pr.ok) return String(pr.json.html_url);
+  const open = await gh(token, 'GET', `/repos/${OWNER}/${repo}/pulls?state=open&head=${OWNER}:${IMPORT_BRANCH}`);
+  const existing = (open.json ?? [])[0];
+  if (!existing) throw err(502, `cannot open the pull request in ${repo}`);
+  return String(existing.html_url);
+}
+
+/** Catalog location (optional until the PR is merged). */
+async function importLocation(token: string, repo: string, base: string, who: string, done: string[], warn: string[]) {
+  const all = await readFile(token, REGISTRY_REPO, 'all.yaml');
+  if (!all) {
+    warn.push('everesto-catalog/all.yaml not readable — the app appears after "Register existing component" by hand');
+    return;
+  }
+  await commit(token, REGISTRY_REPO, `catalog: imported app ${repo} (Backstage, by ${who})`, [
+    { path: `apps/${repo}.yaml`, content: locationYaml(repo, base) },
+    { path: 'all.yaml', content: addTarget(all, repo) },
+  ]);
+  done.push('catalog location added (the app appears in Backstage once the PR is merged)');
+}
+
+/** Secret scanning + push protection (free on public repos only). */
+async function importSecretScanning(token: string, repo: string, done: string[], warn: string[]) {
+  const sec = await gh(token, 'PATCH', `/repos/${OWNER}/${repo}`, {
+    security_and_analysis: { secret_scanning: { status: 'enabled' }, secret_scanning_push_protection: { status: 'enabled' } },
+  });
+  if (sec.ok) done.push('secret scanning + push protection'); else warn.push(`secret scanning not enabled (HTTP ${sec.status})`);
+}
+
+export async function importRepo(config: Config, space: string, input: ImportInput, refs: string[], who: string) {
+  const { repo } = input;
+  if (!NAME.test(space) || !NAME.test(repo)) throw err(400, 'invalid space or repo name');
+  if (!STACKS.includes(input.stack)) throw err(400, `stack must be one of ${STACKS.join(', ')}`);
+  if (!allowed(refs, space, [...ROLE.CREATE])) throw err(403, `only maintainers/managers of ${space} can import repositories`);
+  const token = await githubToken(config, OWNER);
+  const { info, base } = await importTarget(token, repo);
   const done: string[] = [];
   const warn: string[] = [];
 
-  // 2. SonarQube first: the PR's CI run needs SONAR_TOKEN
+  // SonarQube first: the PR's CI run needs SONAR_TOKEN
   if (input.sonarqube) {
     await sonarProvision(config, OWNER, repo, repo, [space]);
     done.push(`SonarQube project ${repo} + secret SONAR_TOKEN`);
   }
-
-  // 3. branch (re)created from the default branch, one commit with all files
-  const head = (await gh(token, 'GET', `/repos/${OWNER}/${repo}/git/ref/heads/${base}`)).json?.object?.sha;
-  if (!head) throw err(502, `cannot read ${repo}@${base}`);
-  const mk = await gh(token, 'POST', `/repos/${OWNER}/${repo}/git/refs`, { ref: `refs/heads/${IMPORT_BRANCH}`, sha: head });
-  if (!mk.ok) {
-    const reset = await gh(token, 'PATCH', `/repos/${OWNER}/${repo}/git/refs/heads/${IMPORT_BRANCH}`, { sha: head, force: true });
-    if (!reset.ok) throw err(502, `cannot create branch ${IMPORT_BRANCH} (${mk.status}/${reset.status})`);
-  }
-  const workflows = ((await gh(token, 'GET', `/repos/${OWNER}/${repo}/contents/.github/workflows?ref=${base}`)).json ?? []) as any[];
-  const removed = (Array.isArray(workflows) ? workflows : []).map(f => String(f.path)).filter(p => /\.ya?ml$/.test(p) && p !== '.github/workflows/ci.yml');
-  const hadCatalog = (await gh(token, 'GET', `/repos/${OWNER}/${repo}/contents/catalog-info.yaml?ref=${base}`)).ok;
-  const hasDocs = (await gh(token, 'GET', `/repos/${OWNER}/${repo}/contents/mkdocs.yml?ref=${base}`)).ok;
-  const hasNpm = (await gh(token, 'GET', `/repos/${OWNER}/${repo}/contents/package.json?ref=${base}`)).ok;
-  // a repo that already runs Loop keeps its own test command (else Docker-stack tests would silently stop)
-  const oldCi = (await gh(token, 'GET', `/repos/${OWNER}/${repo}/contents/.github/workflows/ci.yml?ref=${base}`)).json?.content;
-  const testCommand = testCommandOf(oldCi ? Buffer.from(oldCi, 'base64').toString('utf8') : undefined);
-  const files: { path: string; content: string | null }[] = [
-    { path: '.github/workflows/ci.yml', content: ciYml(repo, input.stack, input, runnerFor(!info.json.private), testCommand) },
-    { path: 'catalog-info.yaml', content: catalogInfo(repo, space, String(info.json.description ?? ''), input, hasDocs) },
-    ...removed.map(path => ({ path, content: null })),
-  ];
-  if (input.sonarqube) {
-    const props = (await gh(token, 'GET', `/repos/${OWNER}/${repo}/contents/sonar-project.properties?ref=${base}`)).json?.content;
-    const text = props ? Buffer.from(props, 'base64').toString('utf8') : '';
-    files.push({ path: 'sonar-project.properties', content: /^sonar\.projectKey=/m.test(text) ? text.replace(/^sonar\.projectKey=.*$/m, `sonar.projectKey=${repo}`) : `sonar.projectKey=${repo}\n${text}` });
-  }
-  if (input.dependabot) files.push({ path: '.github/dependabot.yml', content: dependabotYml(input.stack, { npm: hasNpm }) });
+  await importBranch(token, repo, base);
+  const { files, removed, hadCatalog } = await importFiles(token, repo, base, space, input, info.json);
   await commit(token, repo, `onboard ${repo} to space ${space} on Loop ${LOOP.version} (Backstage, by ${who})`, files, IMPORT_BRANCH);
   done.push(`branch ${IMPORT_BRANCH}: ci.yml (Loop ${LOOP.version}), catalog-info.yaml${when(removed.length, ', removed ', removed.length, ' old workflow(s)')}`);
 
-  // 4. pull request (reuse an open one)
-  let pr = await gh(token, 'POST', `/repos/${OWNER}/${repo}/pulls`, {
-    title: `Onboard to Backstage space ${space} (Loop ${LOOP.version})`, head: IMPORT_BRANCH, base, body: prBody(repo, space, input, removed, hadCatalog),
-  });
-  if (!pr.ok) {
-    const open = await gh(token, 'GET', `/repos/${OWNER}/${repo}/pulls?state=open&head=${OWNER}:${IMPORT_BRANCH}`);
-    pr = { ok: true, status: 200, json: (open.json ?? [])[0] };
-    if (!pr.json) throw err(502, `cannot open the pull request in ${repo}`);
-  }
-  const prUrl = String(pr.json.html_url);
+  const prUrl = await importPullRequest(token, repo, base, space, input, removed, hadCatalog);
   done.push(`pull request: ${prUrl}`);
-
-  // 5. registry — from now on the space's roles apply to this repo
+  // registry — from now on the space's roles apply to this repo
   await registerApp(token, repo, space, who);
   done.push(`${repo} registered in space ${space}`);
-
-  // 6. catalog location (optional until the PR is merged)
-  const all = await readFile(token, REGISTRY_REPO, 'all.yaml');
-  if (all) {
-    await commit(token, REGISTRY_REPO, `catalog: imported app ${repo} (Backstage, by ${who})`, [
-      { path: `apps/${repo}.yaml`, content: locationYaml(repo, base) },
-      { path: 'all.yaml', content: addTarget(all, repo) },
-    ]);
-    done.push('catalog location added (the app appears in Backstage once the PR is merged)');
-  } else {
-    warn.push('everesto-catalog/all.yaml not readable — the app appears after "Register existing component" by hand');
-  }
-
-  // 7. secret scanning (free on public repos only)
-  if (!info.json.private) {
-    const sec = await gh(token, 'PATCH', `/repos/${OWNER}/${repo}`, {
-      security_and_analysis: { secret_scanning: { status: 'enabled' }, secret_scanning_push_protection: { status: 'enabled' } },
-    });
-    if (sec.ok) done.push('secret scanning + push protection'); else warn.push(`secret scanning not enabled (HTTP ${sec.status})`);
-  }
+  await importLocation(token, repo, base, who, done, warn);
+  if (!info.json.private) await importSecretScanning(token, repo, done, warn);
   return { done, warn, prUrl };
 }
