@@ -29,7 +29,7 @@ flowchart LR
   dependencies → runtime), so nothing has to be built on the host first. Docker layers are cached in GitHub Actions:
   `yarn install` only reruns when a `package.json` or `yarn.lock` changes. Build locally with
   `docker build -f packages/backend/Dockerfile .` (needs ~6 GB of memory for Docker).
-- **Deploy is automatic**: the `deploy` job bumps the tag in backstage-app-gitops (secret `GITOPS_PAT`), and ArgoCD
+- **Deploy is automatic**: the `deploy` job bumps the tag in backstage-app-gitops (deploy key, secret `GITOPS_DEPLOY_KEY`), and ArgoCD
   syncs `prod-backstage` by itself. Expect ~2 minutes of downtime while the new pod starts (`Recreate`).
 - Docs-only changes (`docs/**`, `*.md`, `mkdocs.yml`, `catalog-info.yaml`) start no pipeline. A newer push to the
   same branch cancels the running one.

@@ -30,6 +30,7 @@ import { collectFacts, levelOf, scoreChecks } from './everestoScorecard';
 import { pipelineInsights } from './everestoPipeline';
 import { collectEsoState, explainStatus, probeUrl } from './everestoStatus';
 import { deployMeta, envConfigured } from './everestoDeployMeta';
+import { syncPlatformTopics } from './everestoTopics';
 import { argoApp, podLogs, workloads } from './everestoK8s';
 import { expandEntityAdmins, readSpaces, syncGithubAccess } from './everestoAccess';
 import { FLOWERS, createSpace } from './everestoSpaces';
@@ -535,10 +536,14 @@ export const everestoInsightsPlugin = createBackendPlugin({
             : [];
           const grafana = await syncGrafana(config, await githubToken(config, OWNER), only ? spaces.filter(s => s.name === only) : spaces, dryRun, owners, platformGitops)
             .catch(e => ({ actions: [], warnings: [`Grafana sync failed: ${e}`] }));
+          // GitHub topics of the platform repos = their catalog tags (full runs only; own failure never blocks)
+          const topics = only ? { actions: [], warnings: [] } : await syncPlatformTopics(await githubToken(config, OWNER),
+            await getEntities({ 'metadata.annotations.everesto.live/protected': 'true' }), dryRun)
+            .catch(e => ({ actions: [], warnings: [`GitHub topics sync failed: ${e}`] }));
           return {
             ...github,
-            actions: [...github.actions, ...sonar.actions, ...grafana.actions],
-            warnings: [...github.warnings, ...sonar.warnings, ...grafana.warnings],
+            actions: [...github.actions, ...sonar.actions, ...grafana.actions, ...topics.actions],
+            warnings: [...github.warnings, ...sonar.warnings, ...grafana.warnings, ...topics.warnings],
           };
         };
         const remember = (trigger: SyncRun['trigger'], out: { dryRun: boolean; actions: string[]; warnings: string[] }) => {

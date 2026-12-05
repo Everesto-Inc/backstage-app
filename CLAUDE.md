@@ -304,7 +304,8 @@ Org data lives in the private repo `Everesto-Inc/everesto-catalog` (sibling fold
 - **Hand-edited deployments** (until "Import deployment"): `agency-backend` (6 services, control-plane, 3 GiB). Don't use
   Backstage Deploy / Promote / Delete on it — they assume one image and would reset the tenant file to 1536 Mi.
 - **Access sync** every 30 min: GitHub teams/rulesets/CODEOWNERS, ArgoCD roles, SonarQube groups + private projects
-  (+ Browse for the Backstage bot), Grafana space orgs (datasource namespaces, members, dashboards).
+  (+ Browse for the Backstage bot), Grafana space orgs (datasource namespaces, members, dashboards) + platform dashboards
+  (protected `<app>-gitops`, e.g. backstage-app-gitops → platform org), GitHub topics of platform repos = catalog tags (`everestoTopics.ts`).
 
 ## Code map (packages/backend/src/modules)
 
@@ -315,6 +316,7 @@ Org data lives in the private repo `Everesto-Inc/everesto-catalog` (sibling fold
 | `everestoDeploy.ts` | CD flows: create / deploy / promote / delete, secrets |
 | `everestoManifests.ts` · `everestoRunbook.ts` · `everestoTenants.ts` · `everestoInfisical.ts` | pure YAML · runbook · platform tenant files · Infisical client |
 | `everestoStatus.ts` | status chain (plain-language "what is next") |
+| `everestoTopics.ts` | GitHub topics of the platform repos (protected entities) = their catalog tags, in the access sync |
 | `everestoDeployMeta.ts` | how an app is deployed (`<app>-gitops/deployment.json`): tenant naming rules, or a `platform` block (Backstage itself: prod only, Helm, own ArgoCD app / Infisical project, auto-sync, read-only) |
 | `everestoAccess.ts` · `everestoSonarAccess.ts` · `everestoGrafana.ts` | access sync (GitHub, ArgoCD, SonarQube, Grafana orgs + dashboards from git) |
 | `everestoMembers.ts` · `everestoSpaces.ts` · `everestoRegistry.ts` · `everestoCatalogGuard.ts` | members · create space · app registry · catalog guard |
