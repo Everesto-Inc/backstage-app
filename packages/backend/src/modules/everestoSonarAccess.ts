@@ -21,8 +21,7 @@
 import { Config } from '@backstage/config';
 import { gh, githubToken, sonarApi, sonarProvision } from './everestoActions';
 import { OWNER } from './everestoManage';
-import { ownerRemovals } from './everestoAccess';
-import type { Space } from './everestoAccess';
+import { ownerRemovals, type Space } from './everestoAccess';
 
 export const SONAR_ROLES = ['viewers', 'developers', 'maintainers', 'managers'] as const;
 type SonarRole = (typeof SONAR_ROLES)[number];
@@ -34,7 +33,7 @@ const ALL_PERMS = ADMIN;
 /** Pure: who belongs in which SonarQube group (GitHub logins, lowercase). Higher roles are not repeated in lower groups. */
 export function desiredGroups(space: Space): Record<string, string[]> {
   const m = space.members as Record<string, string[]>;
-  return Object.fromEntries(SONAR_ROLES.map(r => [`${space.name}-${r}`, [...new Set((r === 'viewers' ? space.viewers : m[r]) ?? [])].sort()]));
+  return Object.fromEntries(SONAR_ROLES.map(r => [`${space.name}-${r}`, [...new Set((r === 'viewers' ? space.viewers : m[r]) ?? [])].sort((a, b) => a.localeCompare(b))]));
 }
 
 /** Pure: permissions each group must have on every project of the space. */
@@ -107,7 +106,10 @@ export async function syncSonarAccess(config: Config, spaces: Space[], dryRun: b
     const want = logins.filter(l => byGithub.has(l));
     const notYet = logins.filter(l => !byGithub.has(l));
     if (notYet.length && byGithub.size) out.warnings.push(`SonarQube: ${notYet.join(', ')} (${group}) — after their first SonarQube login`);
-    if (!id) { for (const l of want) out.actions.push(`SonarQube: add ${l} to ${group}`); return; }
+    if (!id) {
+      for (const l of want) out.actions.push(`SonarQube: add ${l} to ${group}`);
+      return;
+    }
     const mem = await call('GET', `/api/v2/authorizations/group-memberships?groupId=${id}&pageSize=500`);
     const memberships = (mem.json?.groupMemberships ?? []) as { id: string; userId: string }[];
     const loginOfUser = new Map([...byGithub.entries()].map(([login, u]) => [u.id, login]));

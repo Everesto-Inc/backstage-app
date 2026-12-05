@@ -60,7 +60,7 @@ export type Reply = string | number | null | Reply[] | { error: string };
 export function parseReply(buf: Buffer, pos = 0): { value: Reply; next: number } | undefined {
   const eol = buf.indexOf('\r\n', pos);
   if (eol < 0) return undefined;
-  const type = String.fromCharCode(buf[pos]);
+  const type = String.fromCodePoint(buf[pos]);
   const line = buf.toString('utf8', pos + 1, eol);
   switch (type) {
     case '+': return { value: line, next: eol + 2 };

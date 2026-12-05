@@ -214,7 +214,7 @@ spec:
   sourceRepos:
     - https://github.com/${OWNER}/*-gitops.git
   destinations:   # exactly the namespaces of this space's apps (dev-<key> / prod-<key>)
-${[...new Set(namespaces)].sort().map(n => `    - { server: https://kubernetes.default.svc, namespace: ${n} }`).join('\n')}
+${[...new Set(namespaces)].sort((a, b) => a.localeCompare(b)).map(n => `    - { server: https://kubernetes.default.svc, namespace: ${n} }`).join('\n')}
   clusterResourceWhitelist: []   # nothing cluster-wide (the namespace comes from the platform)
   namespaceResourceWhitelist:     # app objects only — no RBAC, NetworkPolicy, quota, Secret, SecretStore
 ${TENANT_KINDS.map(([g, k]) => `    - { group: '${g}', kind: ${k} }`).join('\n')}

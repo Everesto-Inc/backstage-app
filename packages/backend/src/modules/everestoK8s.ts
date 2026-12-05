@@ -20,7 +20,7 @@ const config = () => {
   return kc;
 };
 
-async function get(path: string): Promise<any | undefined> {
+async function get(path: string): Promise<any> {   // undefined when the cluster is unreachable
   const k = config();
   if (!k) return undefined;
   const server = k.getCurrentCluster()!.server;
@@ -148,7 +148,7 @@ function cronFieldMatches(field: string, value: number): boolean {
 /** Pure: next time (UTC) a standard 5-field cron schedule fires after `from` — or undefined (unusual syntax). */
 export function nextCronRun(schedule: string, from: Date): Date | undefined {
   const f = schedule.trim().split(/\s+/);
-  if (f.length !== 5 || f.some(x => /[A-Za-z?LW#]/.test(x))) return undefined;
+  if (f.length !== 5 || f.some(x => /[A-Za-z?#]/.test(x))) return undefined;
   const t = new Date(from.getTime());
   t.setUTCSeconds(0, 0);
   t.setUTCMinutes(t.getUTCMinutes() + 1);

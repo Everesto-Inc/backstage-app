@@ -97,7 +97,10 @@ export async function createDeployment(config: Config, repo: string, d: Deployme
 
   // 1. Infisical FIRST — if this fails nothing else is created
   const inf = await infisicalSetup(config, project, repo, 'dev', [...d.secrets, ...(redis?.secrets ?? [])])
-    .catch(async e => { if (redis) await redisRemove(config, project, repo); throw e; });
+    .catch(async e => {
+      if (redis) await redisRemove(config, project, repo);
+      throw e;
+    });
   const done = [`Infisical project ${inf.project} / dev: ${d.secrets.length} secret(s)${d.secrets.some(s => !s.value) ? ' (empty ones = CHANGE_ME, set them in Infisical)' : ''}`];
   if (redis) done.push(`Redis: user ${redis.user}, keys ${redis.prefix}* only → REDIS_URL + REDIS_KEY_PREFIX in Infisical / dev`);
 
@@ -208,8 +211,8 @@ export async function promote(config: Config, repo: string, refs: string[], who:
       { path: 'apps/prod/service.yaml', content: devSvc },
       { path: 'apps/prod/externalsecret.yaml', content: externalSecret(repo, project, 'prod') },
       { path: 'argocd/argocd-prod.yaml', content: `${header('argocd-prod.yaml', gitops, '# AFTER the first promote PR is merged\n')}${secretStore(repo, project, 'prod', slug, url, nsKey)}---\n${application(repo, project, 'prod', nsKey)}` },
+      { path: 'docs/index.md', content: runbook(repo, project, true, nsKey) },
     );
-    files.push({ path: 'docs/index.md', content: runbook(repo, project, true, nsKey) });
   }
 
   const sync = `sudo kubectl -n argocd patch application prod-${repo} --type merge -p '{"operation":{"sync":{}}}'`;

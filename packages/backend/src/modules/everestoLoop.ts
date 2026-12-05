@@ -28,7 +28,7 @@ type BoolSwitch = 'tests' | 'semgrep' | 'sonarqube';
 const USES = /uses: Everesto-Inc\/loop\/\.github\/workflows\/pipeline\.yml@([0-9a-f]{40}) # (\S+)/;
 export const isLoopV11 = (ci: string | undefined) => !!ci && USES.test(ci);
 export const loopRef = (ci: string) => {
-  const m = ci.match(USES);
+  const m = USES.exec(ci);
   return m ? { sha: m[1], version: m[2] } : undefined;
 };
 
@@ -68,7 +68,10 @@ export const runnerFor = (isPublic: boolean) => (isPublic ? 'ubuntu-24.04-arm' :
 /** The whole ci.yml of an application on Loop v1.1. */
 /** Pure: the `test-command:` of an existing Loop ci.yml (kept when a repo is (re)imported). */
 export function testCommandOf(ci: string | undefined): string | undefined {
-  return ci?.match(/^ {6}test-command: *(.+?) *$/m)?.[1];
+  // line scan (no backtracking regex): exactly 6 spaces of indent, then the key
+  const line = ci?.split('\n').find(l => l.startsWith('      test-command:'));
+  const value = line?.slice('      test-command:'.length).trim();
+  return value || undefined;
 }
 
 export function ciYml(repo: string, stack: Stack, sw: Switches, runner: string, testCommand?: string) {
@@ -114,7 +117,7 @@ const lineRe = (key: string) => new RegExp(`^( {6})${key}: *(\\S+) *$`, 'm');
 
 /** Current switches of a v1.1 ci.yml (missing key = Loop's default). */
 export function readSwitches(ci: string): Switches {
-  const get = (k: string) => ci.match(lineRe(k))?.[2];
+  const get = (k: string) => lineRe(k).exec(ci)?.[2];
   return {
     tests: get('tests') !== 'false',
     semgrep: get('semgrep') === 'true',

@@ -105,7 +105,7 @@ export function addTarget(allYaml: string, repo: string) {
   if (start < 0) throw err(502, 'everesto-catalog/all.yaml has no spec.targets');
   let last = start;
   for (let i = start + 1; i < lines.length && /^\s+- /.test(lines[i]); i++) last = i;
-  const indent = lines[last].match(/^(\s+)- /)?.[1] ?? '    ';
+  const indent = /^(\s+)- /.exec(lines[last])?.[1] ?? '    ';
   lines.splice(last + 1, 0, `${indent}- ${line}   # imported application (Backstage)`);
   return lines.join('\n');
 }

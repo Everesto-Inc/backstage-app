@@ -41,7 +41,7 @@ export const legacyInfisicalProject = (repo: string) => `${repo}-gitops`;
 
 type Api = Awaited<ReturnType<typeof infisical>>['api'];
 /** The application's Infisical project: new name first, then the legacy one. undefined = none yet. */
-export async function findInfisicalProject(api: Api, space: string, repo: string): Promise<any | undefined> {
+export async function findInfisicalProject(api: Api, space: string, repo: string): Promise<any> {
   const all = ((await api('GET', '/api/v1/workspace')).json?.workspaces ?? []) as any[];
   return all.find(w => w.name === infisicalProject(space, repo)) ?? all.find(w => w.name === legacyInfisicalProject(repo));
 }

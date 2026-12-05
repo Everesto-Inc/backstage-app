@@ -27,13 +27,13 @@ export function findDoc(text: string | undefined, kind: string, name?: string): 
 /** Edit the ONE document matching (kind, name); the others stay exactly as they were. Returns undefined if none matches. */
 export function editDoc(text: string, kind: string, name: string | undefined, edit: (d: Document) => void): string | undefined {
   const parts = text.split(SEP);
-  const seps = text.match(new RegExp(SEP.source, 'g')) ?? [];
+  const seps = [...text.matchAll(new RegExp(SEP.source, 'g'))].map(m => m[0]);
   let hit = false;
   const out = parts.map(part => {
     if (hit) return part;
     const d = parseDocument(part);
     const js = d.toJS() as Obj | null;
-    if (!js || js.kind !== kind || (name !== undefined && js.metadata?.name !== name)) return part;
+    if (js?.kind !== kind || (name !== undefined && js.metadata?.name !== name)) return part;
     hit = true;
     edit(d);
     const s = d.toString({ lineWidth: 0, flowCollectionPadding: false });

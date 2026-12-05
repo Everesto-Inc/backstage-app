@@ -28,7 +28,7 @@ const MAX_VALUE = 2000;
 export function editableReason(yaml: string): string | undefined {
   if ((yaml.match(/^kind: Deployment$/gm) ?? []).length !== 1) return 'not a single generated Deployment';
   if ((yaml.match(/^ {8}- name: /gm) ?? []).length !== 1) return 'more than one container';
-  if ((yaml.match(ENV_FROM) ?? []).length !== 1) return 'no `envFrom:` line where config goes';
+  if (!ENV_FROM.test(yaml)) return 'no `envFrom:` line where config goes';
   return undefined;
 }
 
@@ -39,7 +39,7 @@ export function readConfigEnv(yaml: string): ConfigVar[] {
   if (start < 0) return [];
   const vars: ConfigVar[] = [];
   for (const l of lines.slice(start + 1)) {
-    const m = l.match(ENV_ITEM);
+    const m = ENV_ITEM.exec(l);
     if (!m) break;
     vars.push({ name: m[1], value: JSON.parse(m[2]) });
   }

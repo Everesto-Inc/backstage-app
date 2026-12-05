@@ -1,8 +1,7 @@
 import { gh } from './everestoActions';
-import { Size, guardrails } from './everestoManifests';
 import { appNamespaces } from './everestoYaml';
 import { OWNER, commit, readFile } from './everestoManage';
-import { Env, RESERVED_NS, appProject, application, secretStore } from './everestoManifests';
+import { Env, RESERVED_NS, Size, appProject, application, guardrails, secretStore } from './everestoManifests';
 import { err } from './everestoCommon';
 import { Config } from '@backstage/config';
 import { infisical } from './everestoInfisical';

@@ -158,7 +158,7 @@ export async function setTools(config: Config, repo: string, change: ToolChange,
   }
   let ci = await readFile(token, repo, '.github/workflows/ci.yml');
   if (!ci) throw err(409, 'no .github/workflows/ci.yml — pipeline is not built on Loop');
-  const stack = ci.match(/stack: (\w+)/)?.[1] ?? 'python';
+  const stack = /stack: (\w+)/.exec(ci)?.[1] ?? 'python';
   let catalog = info;
   const files: File[] = [];
   const done: string[] = [];
@@ -173,7 +173,7 @@ export async function setTools(config: Config, repo: string, change: ToolChange,
     done.push(...edited.done);
     has = { sonarqube: edited.has.sonarqube, semgrep: edited.has.semgrep, dependabot: dependabotOn };
   } else {
-    const loop = ci.match(/Everesto-Inc\/loop\/stages\/install@([0-9a-f]{40}) # (\S+)/);
+    const loop = /Everesto-Inc\/loop\/stages\/install@([0-9a-f]{40}) # (\S+)/.exec(ci);
     if (!loop) throw err(409, 'pipeline is not built on Loop — edit ci.yml by hand');
     if (change.tests !== undefined || change.trivy !== undefined) throw err(409, 'tests / Trivy switches need Loop v1.1 — this pipeline is on Loop v1.0');
     const [, sha, version] = loop;

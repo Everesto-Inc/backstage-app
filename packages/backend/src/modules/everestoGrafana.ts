@@ -53,7 +53,7 @@ export function orgRoles(space: Space, owners: string[]): Record<string, Role> {
 
 /** The space org's Prometheus datasource: through the label proxy, limited to these namespaces. */
 export function datasourceBody(namespaces: string[]) {
-  const ns = [...new Set(namespaces)].sort();
+  const ns = [...new Set(namespaces)].sort((a, b) => a.localeCompare(b));
   return {
     name: 'Prometheus',
     uid: DS_UID,
@@ -141,7 +141,7 @@ export function appDashboard(app: string, nsKey: string) {
 
 /** Pure: namespaces of a space = every namespace in its tenant files (platform-controlled, not the app's own repo). */
 export function spaceNamespaces(texts: string[]): string[] {
-  return [...new Set(texts.flatMap(t => appNamespaces(t)))].sort();
+  return [...new Set(texts.flatMap(t => appNamespaces(t)))].sort((a, b) => a.localeCompare(b));
 }
 
 // ---------- Grafana HTTP API ----------

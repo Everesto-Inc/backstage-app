@@ -13,7 +13,7 @@ import { REGISTRY_REPO, baseRepo, readRegistry } from './everestoRegistry';
 
 /** Pure: repo name from a location target like https://github.com/Everesto-Inc/<repo>/blob/main/catalog-info.yaml */
 export function repoOfTarget(target: string): string | undefined {
-  return target.match(/github\.com\/Everesto-Inc\/([a-z0-9][a-z0-9-]*)\//i)?.[1]?.toLowerCase();
+  return /github\.com\/Everesto-Inc\/([a-z0-9][a-z0-9-]*)\//i.exec(target)?.[1]?.toLowerCase();
 }
 
 /** Pure: the entity with its space forced to the registered one (unchanged when not a tenant app). */

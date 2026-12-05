@@ -38,6 +38,16 @@ import { STACKS, Stack } from './everestoLoop';
 
 const OWNER = 'Everesto-Inc';
 const TTL_MS = 120_000;
+
+/** Pure: a plausible e-mail address — one @, no spaces, a dot inside the domain (string checks: no backtracking regex). */
+export function isEmail(v: string): boolean {
+  const parts = v.split('@');
+  if (parts.length !== 2 || /\s/.test(v)) return false;
+  const [local, domain] = parts;
+  const dot = domain.indexOf('.', 1);
+  return local.length > 0 && dot > 0 && dot < domain.length - 1;
+}
+
 export const everestoInsightsPlugin = createBackendPlugin({
   pluginId: 'everesto',
   register(env) {
@@ -350,7 +360,7 @@ export const everestoInsightsPlugin = createBackendPlugin({
             const { refs } = await caller(req);
             if (!allowed(refs, space, [...ROLE.MEMBER])) { res.status(403).json({ error: `only members of ${space} can see its scorecards` }); return; }
             const registry = await readRegistry(await githubToken(config, OWNER));
-            const repos = Object.entries(registry).filter(([, s]) => s === space).map(([r]) => r).sort();
+            const repos = Object.entries(registry).filter(([, s]) => s === space).map(([r]) => r).sort((a, b) => a.localeCompare(b));
             const apps = await Promise.all(repos.map(r => scoreOf(r, space).catch(e => ({ repo: r, space, error: String(e?.message ?? e) }))));
             res.json({ space, apps });
           } catch (e) { fail(res, e); }
@@ -593,7 +603,7 @@ export const everestoInsightsPlugin = createBackendPlugin({
               return;
             }
             const email = str(req.body?.email) || undefined;
-            if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { res.status(400).json({ error: 'invalid email' }); return; }
+            if (email && !isEmail(email)) { res.status(400).json({ error: 'invalid email' }); return; }
             const out = remove
               ? await removeMember(config, space, roles[0], login, who)
               : await addMember(config, space, roles, login, email, str(req.body?.displayName) || undefined, who);
