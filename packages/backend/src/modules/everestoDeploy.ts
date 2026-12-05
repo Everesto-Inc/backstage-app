@@ -21,7 +21,8 @@
  */
 import { DeploymentInput, NS_KEY, Env, NAME, appProject, application, deployment, devHost, externalSecret, header, ingress, kustomization, ns, secretStore, service } from './everestoManifests';
 import { err, when } from './everestoCommon';
-import { findInfisicalProject, infisical, infisicalDelete, infisicalProject, infisicalSetup } from './everestoInfisical';
+import { findInfisicalProject, findInfisicalProjectNamed, infisical, infisicalDelete, infisicalProject, infisicalSetup } from './everestoInfisical';
+import { DeployMeta, deployMeta } from './everestoDeployMeta';
 import { applySecretsCmd, mkdocs, runbook } from './everestoRunbook';
 import { PLATFORM_FILES, PLATFORM_REPO, nsKeyFree, nsKeyOf, sizeOf, platformStore, rotateEsoLogin, tenantYaml, writeTenant } from './everestoTenants';
 import { Config } from '@backstage/config';
@@ -347,12 +348,16 @@ async function secretsCtx(config: Config, repo: string) {
   const token = await githubToken(config, OWNER);
   const { project } = await appInfo(token, repo);
   const { api } = await infisical(config);
-  const ws = await findInfisicalProject(api, project, repo);
-  if (!ws) throw err(404, `Infisical project ${infisicalProject(project, repo)} not found — create the deployment first`);
-  return { project, api, ws, nsKey: await nsKeyOf(token, repo, project) };
+  const meta = await deployMeta(token, repo, project);
+  const ws = meta.infisicalProject ? await findInfisicalProjectNamed(api, meta.infisicalProject) : await findInfisicalProject(api, project, repo);
+  if (!ws) throw err(404, `Infisical project ${meta.infisicalProject ?? infisicalProject(project, repo)} not found — create the deployment first`);
+  return { project, api, ws, nsKey: meta.nsKey, meta };
 }
 
-const refresh = applySecretsCmd;
+const refresh = (meta: DeployMeta, env: Env) => applySecretsCmd(meta.deployment, meta.nsKey, env, meta.externalSecret, meta.deployment);
+
+/** Backstage's own secrets are never written from Backstage: one wrong value could lock everyone out of the portal. */
+const PLATFORM_READ_ONLY = 'this is a platform deployment — change its secrets in Infisical directly (see its docs → Secrets)';
 
 /** How many secrets of an environment are still CHANGE_ME (count only — for scorecards; the caller checks membership). */
 export async function secretPlaceholders(config: Config, repo: string, env: Env): Promise<number> {
@@ -363,17 +368,20 @@ export async function secretPlaceholders(config: Config, repo: string, env: Env)
 }
 
 export async function secretsList(config: Config, repo: string, env: Env, refs: string[]) {
-  const { project, api, ws, nsKey } = await secretsCtx(config, repo);
+  const { project, api, ws, meta } = await secretsCtx(config, repo);
   if (!allowed(refs, project, [...ROLE.MEMBER])) throw err(403, `only members of ${project} can see secret names`);
+  if (!meta.envs.includes(env)) return { env, envs: meta.envs, canEdit: false, secrets: [], applyCmd: '', infisicalUrl: '', externalSecret: meta.externalSecret };
   const r = await api('GET', `/api/v3/secrets/raw?workspaceId=${ws.id}&environment=${env}&secretPath=/`);
   if (!r.ok) throw err(502, `Infisical: cannot list secrets (${r.status})`);
   return {
     env,
-    canEdit: allowed(refs, project, SECRET_ROLES[env]),
+    envs: meta.envs,
+    canEdit: !meta.platform && allowed(refs, project, SECRET_ROLES[env]),
+    externalSecret: meta.externalSecret,
     // names + dates only — values never leave the backend
     secrets: ((r.json?.secrets ?? []) as any[]).map(s => ({ name: s.secretKey as string, updatedAt: (s.updatedAt ?? s.createdAt) as string, placeholder: s.secretValue === 'CHANGE_ME' }))
       .sort((a, b) => a.name.localeCompare(b.name)),
-    applyCmd: refresh(repo, nsKey, env),
+    applyCmd: refresh(meta, env),
     infisicalUrl: `${config.getString('infisical.url')}/project/${ws.id}/secrets/overview`,
   };
 }
@@ -381,20 +389,22 @@ export async function secretsList(config: Config, repo: string, env: Env, refs: 
 export async function secretSet(config: Config, repo: string, env: Env, name: string, value: string, refs: string[]) {
   if (!NAME.test(name)) throw err(400, `invalid name ${name} (A-Z 0-9 _)`);
   if (!value) throw err(400, 'value is empty');
-  const { project, api, ws, nsKey } = await secretsCtx(config, repo);
+  const { project, api, ws, meta } = await secretsCtx(config, repo);
+  if (meta.platform) throw err(409, PLATFORM_READ_ONLY);
   if (!allowed(refs, project, SECRET_ROLES[env])) throw err(403, `only ${SECRET_ROLES[env].join('/')} of ${project} can change ${env} secrets`);
   const body = { workspaceId: ws.id, environment: env, secretPath: '/', secretValue: value, type: 'shared' };
   let r = await api('PATCH', `/api/v3/secrets/raw/${encodeURIComponent(name)}`, body);
   if (!r.ok) r = await api('POST', `/api/v3/secrets/raw/${encodeURIComponent(name)}`, body); // new secret
   if (!r.ok) throw err(502, `Infisical: cannot save ${name} (${r.status})`);
-  return { saved: name, env, applyCmd: refresh(repo, nsKey, env) };
+  return { saved: name, env, applyCmd: refresh(meta, env) };
 }
 
 export async function secretDelete(config: Config, repo: string, env: Env, name: string, refs: string[]) {
   if (!NAME.test(name)) throw err(400, `invalid name ${name}`);
-  const { project, api, ws, nsKey } = await secretsCtx(config, repo);
+  const { project, api, ws, meta } = await secretsCtx(config, repo);
+  if (meta.platform) throw err(409, PLATFORM_READ_ONLY);
   if (!allowed(refs, project, SECRET_ROLES[env])) throw err(403, `only ${SECRET_ROLES[env].join('/')} of ${project} can delete ${env} secrets`);
   const r = await api('DELETE', `/api/v3/secrets/raw/${encodeURIComponent(name)}`, { workspaceId: ws.id, environment: env, secretPath: '/', type: 'shared' });
   if (!r.ok) throw err(502, `Infisical: cannot delete ${name} (${r.status})`);
-  return { deleted: name, env, applyCmd: refresh(repo, nsKey, env) };
+  return { deleted: name, env, applyCmd: refresh(meta, env) };
 }

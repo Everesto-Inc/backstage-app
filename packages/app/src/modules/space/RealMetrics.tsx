@@ -9,7 +9,7 @@ import CheckCircle from '@material-ui/icons/CheckCircle';
 import ErrorIcon from '@material-ui/icons/Error';
 import RemoveCircleOutline from '@material-ui/icons/RemoveCircleOutline';
 import useAsync from 'react-use/esm/useAsync';
-import { Insights, Run, StepResult, ago, fmtDuration, insightsTarget, nsOf, pipelinePath, useInsights } from './insights';
+import { Insights, Run, StepResult, ago, fmtDuration, insightsTarget, isPlatformDeployment, nsOf, pipelinePath, useInsights } from './insights';
 import { Meter, STATUS, Sparkline, StatTile } from '../tools/charts';
 import { specText, when } from '../specText';
 
@@ -166,6 +166,7 @@ export const RealCdMetrics = ({ entity }: { entity: Entity }) => {
   const { value: d, loading, retry } = useInsights(entity);
   const status = useStatus(entity); // plain-language status chain (falls back to the ArgoCD badge)
   const project = specText(entity.spec?.system);
+  const platform = isPlatformDeployment(entity); // Backstage itself: prod only, auto-sync, no Deploy / Promote buttons
   if (loading && !d) return <Box px={3} pb={2}><Muted>Loading…</Muted></Box>;
   const repo = insightsTarget(entity).repo;
   const dev = d?.envs?.dev;
@@ -193,19 +194,29 @@ export const RealCdMetrics = ({ entity }: { entity: Entity }) => {
   return (
     <>
       <div className={c.metrics}>
-        <Metric label={`dev · ns ${nsOf(entity, 'dev')} · manual sync`}>
+        {platform && (
+          <Metric label={`prod · ns ${nsOf(entity, 'prod')} · auto-sync`}><Box>{env(prod)}{prod ? argoBadge('prod') : null}</Box></Metric>
+        )}
+        {!platform && <Metric label={`dev · ns ${nsOf(entity, 'dev')} · manual sync`}>
           <Box>
             {env(dev)}{argoBadge('dev')}
             {entity.metadata.annotations?.['everesto.live/url-dev'] && (
               <Box mt={0.5}><Link href={entity.metadata.annotations['everesto.live/url-dev']} target="_blank" rel="noopener">{entity.metadata.annotations['everesto.live/url-dev'].replace('https://', '')}</Link></Box>
             )}
           </Box>
-        </Metric>
-        <Metric label={`prod · ns ${nsOf(entity, 'prod')} · manual sync`}><Box>{env(prod)}{prod ? argoBadge('prod') : null}</Box></Metric>
+        </Metric>}
+        {!platform && <Metric label={`prod · ns ${nsOf(entity, 'prod')} · manual sync`}><Box>{env(prod)}{prod ? argoBadge('prod') : null}</Box></Metric>}
         <Metric label="GitOps repo">{d?.gitopsRepo ? <Link href={d.gitopsRepo} target="_blank" rel="noopener">{repo}-gitops</Link> : <Muted>—</Muted>}</Metric>
       </div>
       <Box px={3} py={1.5}>
-        <CdActions repo={repo} project={project} devTag={dev?.tag} prodTag={prod?.tag} onChange={retry} />
+        {platform ? (
+          <Muted>
+            Platform deployment: every green build on main is deployed automatically (CI bumps the tag in {repo}-gitops,
+            ArgoCD syncs). Roll back = revert that tag commit. Details: this deployment's Tech Docs.
+          </Muted>
+        ) : (
+          <CdActions repo={repo} project={project} devTag={dev?.tag} prodTag={prod?.tag} onChange={retry} />
+        )}
       </Box>
     </>
   );

@@ -10,6 +10,10 @@
  *   7 Running                pods ready (crash / OOM / image / capacity explained)
  *   8 Reachable (dev URL)    https://<repo>-dev.everesto.live answers
  *
+ * A PLATFORM deployment (Backstage itself — deployment.json `platform` block) differs: its ArgoCD app and secret names
+ * are its own, ArgoCD syncs it automatically, and its Infisical login is a plain Secret set up once by platform-team
+ * (step 3 is skipped — the secret source being valid proves it).
+ *
  * collect() reads (read-only, never secret values); explainStatus() is pure and unit-tested.
  */
 import { ArgoStatus, k8sGet } from './everestoK8s';
@@ -41,6 +45,8 @@ export type Raw = {
   events?: string[];                      // recent warning messages of the app
   url?: { host: string; status?: number; error?: string };
   now?: number;
+  /** platform deployment: its own names + auto-sync (undefined = tenant app, naming convention) */
+  platform?: { gitops: string; argoApp: string; store: string; autoSync: boolean };
 };
 
 const ARGO_POLL = 180;   // ArgoCD checks git every 3 min
@@ -55,15 +61,21 @@ const etaFrom = (iso: string | undefined, every: number, now: number) => {
 
 /** Pure: raw cluster/git state → ordered steps. Everything after the first blocking step is 'off' (not reached yet). */
 const gitStep = (r: Raw): Step => {
-  if (r.gitConfigured) return { id: 'git', title: 'Deployment in git', state: 'ok', detail: `${r.repo}-gitops/apps/${r.env}` };
+  const gitops = r.platform?.gitops ?? `${r.repo}-gitops`;
+  if (r.gitConfigured) return { id: 'git', title: 'Deployment in git', state: 'ok', detail: `${gitops}/apps/${r.env}` };
   if (r.env === 'prod') return { id: 'git', title: 'Deployment in git', state: 'off', detail: 'No prod yet.', fix: { text: 'Promote to prod creates it (managers).', action: 'promote' } };
   return { id: 'git', title: 'Deployment in git', state: 'fail', detail: `${r.repo}-gitops has no apps/dev.`, fix: { text: 'Delete the deployment and create it again.', action: 'edit-deployment' } };
 };
 
-const argoStep = (r: Raw, app: string): Step => (r.argo?.exists
-  ? { id: 'argo', title: 'ArgoCD app', state: 'ok', detail: app }
-  : { id: 'argo', title: 'ArgoCD app', state: 'wait', detail: `ArgoCD app ${app} is not created yet. The platform creates it automatically from git.`,
-    etaSec: ARGO_POLL, fix: { text: 'Still missing after 5 minutes? Tell the platform team (root app platform-tenants).' } });
+const argoStep = (r: Raw, app: string): Step => {
+  if (r.argo?.exists) return { id: 'argo', title: 'ArgoCD app', state: 'ok', detail: app };
+  if (r.platform) {
+    return { id: 'argo', title: 'ArgoCD app', state: 'fail', detail: `ArgoCD app ${app} does not exist.`,
+      fix: { text: `Platform team: kubectl apply -n argocd -f argocd/ in ${r.platform.gitops} (see its docs → Setup).` } };
+  }
+  return { id: 'argo', title: 'ArgoCD app', state: 'wait', detail: `ArgoCD app ${app} is not created yet. The platform creates it automatically from git.`,
+    etaSec: ARGO_POLL, fix: { text: 'Still missing after 5 minutes? Tell the platform team (root app platform-tenants).' } };
+};
 
 /** The app's Infisical login in the cluster. */
 const accessStep = (r: Raw, now: number): Step => {
@@ -80,7 +92,11 @@ const accessStep = (r: Raw, now: number): Step => {
 const storeStep = (r: Raw): Step => {
   if (r.store === undefined) return { id: 'store', title: 'Secret source', state: 'unknown', detail: 'Not readable yet (see above).' };
   if (r.store === null) return { id: 'store', title: 'Secret source', state: 'wait', etaSec: ARGO_POLL, detail: 'Created by ArgoCD together with the app.' };
-  if (r.store.ready) return { id: 'store', title: 'Secret source', state: 'ok', detail: `Infisical ${r.repo}-gitops · ${r.env}` };
+  if (r.store.ready) return { id: 'store', title: 'Secret source', state: 'ok', detail: r.platform ? `ClusterSecretStore ${r.platform.store}` : `Infisical ${r.repo}-gitops · ${r.env}` };
+  if (r.platform) {
+    return { id: 'store', title: 'Secret source', state: 'fail', detail: `ClusterSecretStore ${r.platform.store} is not valid: ${r.store.message ?? r.store.reason ?? 'no message'}`,
+      fix: { text: 'Platform team: check the Infisical identity login (Secret in namespace external-secrets) — see the deployment docs → Secrets.' } };
+  }
   const loginOk = !!r.access?.ready;
   return { id: 'store', title: 'Secret source', state: loginOk ? 'wait' : 'fail', etaSec: ESO_REFRESH,
     detail: loginOk ? 'Login is there — the source re-checks itself within 5 minutes.' : 'Waits for cluster access (step above).' };
@@ -94,6 +110,9 @@ const syncStep = (r: Raw, app: string): Step => {
       fix: { text: 'Fix the cause above, then Sync again in ArgoCD.', action: 'argocd-sync', url: argoUrl(app) } };
   }
   if (r.argo.sync === 'Synced') return { id: 'sync', title: 'Synced to the cluster', state: 'ok', detail: `revision ${r.argo.revision ?? '?'}` };
+  if (r.platform?.autoSync) {
+    return { id: 'sync', title: 'Synced to the cluster', state: 'wait', etaSec: ARGO_POLL, detail: 'A change is in git — ArgoCD syncs it automatically (within ~3 min).' };
+  }
   return { id: 'sync', title: 'Synced to the cluster', state: 'wait', detail: 'Changes are waiting in git. Every sync is manual (on purpose).',
     fix: { text: `Open ${app} in ArgoCD → Sync.`, action: 'argocd-sync', url: argoUrl(app) } };
 };
@@ -102,7 +121,7 @@ const secretsStep = (r: Raw, now: number): Step => {
   if (r.appSecret === undefined) return { id: 'secrets', title: 'App secrets', state: 'unknown', detail: 'Not readable yet — the platform creates the namespace and its read permission with the ArgoCD app (~3 min).' };
   if (r.appSecret === null) return { id: 'secrets', title: 'App secrets', state: 'off', detail: 'Created by the first Sync.' };
   if (r.appSecret.ready) return { id: 'secrets', title: 'App secrets', state: 'ok', detail: 'loaded from Infisical' };
-  const blocked = !(r.access?.ready && r.store?.ready);
+  const blocked = !((r.platform || r.access?.ready) && r.store?.ready);
   if (blocked) {
     return { id: 'secrets', title: 'App secrets', state: 'wait', etaSec: etaFrom(r.appSecret.refreshedAt, ESO_REFRESH, now),
       detail: 'Waits for cluster access + secret source (above), then loads by itself.', fix: undefined };
@@ -150,13 +169,13 @@ const urlStep = (url: NonNullable<Raw['url']>, running: boolean): Step => {
 
 export function explainStatus(r: Raw): Step[] {
   const now = r.now ?? Date.now();
-  const app = `${r.env}-${r.repo}`;
+  const app = r.platform?.argoApp ?? `${r.env}-${r.repo}`;
   const steps: Step[] = [gitStep(r)];
   if (!r.clusterReadable) {
     steps.push({ id: 'cluster', title: 'Cluster status', state: 'unknown', detail: 'Backstage cannot read the cluster here (local dev) — available in prod.' });
     return steps;
   }
-  steps.push(argoStep(r, app), accessStep(r, now), storeStep(r), syncStep(r, app), secretsStep(r, now), runStep(r));
+  steps.push(argoStep(r, app), ...(r.platform ? [] : [accessStep(r, now)]), storeStep(r), syncStep(r, app), secretsStep(r, now), runStep(r));
   if (r.url) steps.push(urlStep(r.url, steps.at(-1)?.state === 'ok'));
 
   // after the first blocking step, later steps are "not reached yet"
@@ -207,11 +226,13 @@ async function esoGet(path: string): Promise<Cond | null | undefined> {
 }
 
 /** Collect the raw state for one environment (read-only). */
-export async function collectEsoState(repo: string, env: 'dev' | 'prod', namespace: string) {
+export async function collectEsoState(repo: string, env: 'dev' | 'prod', namespace: string,
+  names: { store?: string; externalSecret?: string; noAccessObject?: boolean } = {}) {
+  const storeName = names.store ?? `infisical-${repo}-${env}`;
   const [access, store, appSecret] = await Promise.all([
-    esoGet(`/apis/external-secrets.io/v1/namespaces/external-secrets/externalsecrets/infisical-${repo}-auth`),
-    esoGet(`/apis/external-secrets.io/v1/clustersecretstores/infisical-${repo}-${env}`),
-    esoGet(`/apis/external-secrets.io/v1/namespaces/${namespace}/externalsecrets/${repo}`),
+    names.noAccessObject ? Promise.resolve(undefined) : esoGet(`/apis/external-secrets.io/v1/namespaces/external-secrets/externalsecrets/infisical-${repo}-auth`),
+    esoGet(`/apis/external-secrets.io/v1/clustersecretstores/${storeName}`),
+    esoGet(`/apis/external-secrets.io/v1/namespaces/${namespace}/externalsecrets/${names.externalSecret ?? repo}`),
   ]);
   return { access, store, appSecret };
 }

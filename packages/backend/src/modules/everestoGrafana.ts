@@ -2,7 +2,8 @@
  * Grafana = the DevOps Space roles (part of the access sync, every 30 min) + dashboards from git.
  *
  *   org 1 "Main Org."  platform: provisioned dashboards (Ansible 10); platform-team = Admin (GitHub login role sync),
- *                      everyone else has role None there → sees nothing.
+ *                      everyone else has role None there → sees nothing. Platform deployments (Backstage itself:
+ *                      backstage-app-gitops/grafana/*.json) are imported here too, folder "platform".
  *   org <space>        one per DevOps Space, created here:
  *     datasource       "Prometheus" (uid prometheus) → prom-label-proxy → every query gets namespace=~<the space's
  *                      namespaces> forced in (namespaces = platform/tenants/<space>/*.yaml in gitops-backstage).
@@ -24,6 +25,7 @@ import { OWNER, readFile } from './everestoManage';
 import { PLATFORM_REPO } from './everestoTenants';
 import { appNamespaces } from './everestoYaml';
 import { when } from './everestoCommon';
+import { deployMeta } from './everestoDeployMeta';
 
 // Container-to-container on the tools VM's compose network (Ansible 04), never leaves the VM: no TLS there.
 export const PROXY_URL = 'http://prom-label-proxy:8080'; // NOSONAR typescript:S5332 — internal compose network
@@ -212,6 +214,10 @@ type SyncCtx = {
   owners: string[];
 };
 
+/** Platform org (org 1): platform-team only. Platform deployments' dashboards are imported here. */
+export const PLATFORM_ORG = 1;
+type DashboardTarget = Pick<Space, 'name' | 'gitopsRepos'>;
+
 /** The space's org id — created when missing (its creator, the bot, becomes its Admin). undefined = dry run or failed. */
 async function ensureOrg(ctx: SyncCtx, space: Space): Promise<number | undefined> {
   const orgId = await orgIdOf(ctx.config, space.name);
@@ -261,7 +267,7 @@ async function syncOrgMembers(ctx: SyncCtx, space: Space, orgId: number) {
 }
 
 /** One dashboard file of a gitops repo → imported into the space's folder (skipped when its content tag is current). */
-async function importDashboard(ctx: SyncCtx, space: Space, orgId: number, gitops: string, path: string, text: string) {
+async function importDashboard(ctx: SyncCtx, space: DashboardTarget, orgId: number, gitops: string, path: string, text: string) {
   let dash: any;
   try { dash = JSON.parse(text); } catch { ctx.out.warnings.push(`Grafana: ${gitops}/${path} is not valid JSON — skipped`); return; }
   const app = gitops.replace(/-gitops$/, '');
@@ -279,7 +285,7 @@ async function importDashboard(ctx: SyncCtx, space: Space, orgId: number, gitops
 }
 
 /** The space's folder + every grafana/*.json of its gitops repos. */
-async function syncDashboards(ctx: SyncCtx, space: Space, orgId: number) {
+async function syncDashboards(ctx: SyncCtx, space: DashboardTarget, orgId: number) {
   const folder = await ctx.call('GET', `/api/folders/${encodeURIComponent(space.name)}`, undefined, orgId);
   if (!folder.ok) await ctx.act(`${space.name}: create folder ${space.name}`, () => ctx.call('POST', '/api/folders', { uid: space.name, title: space.name }, orgId));
   for (const gitops of space.gitopsRepos) {
@@ -287,7 +293,9 @@ async function syncDashboards(ctx: SyncCtx, space: Space, orgId: number) {
   }
 }
 
-export async function syncGrafana(config: Config, token: string, spaces: Space[], dryRun: boolean, owners: string[]): Promise<Report> {
+/** platformGitops: gitops repos of platform deployments (Backstage itself) → dashboards into org 1, folder "platform". */
+export async function syncGrafana(config: Config, token: string, spaces: Space[], dryRun: boolean, owners: string[],
+  platformGitops: string[] = []): Promise<Report> {
   const out: Report = { actions: [], warnings: [] };
   let api: ReturnType<typeof grafanaApi>;
   try { api = grafanaApi(config); } catch { out.warnings.push('Grafana: not configured — skipped'); return out; }
@@ -319,6 +327,8 @@ export async function syncGrafana(config: Config, token: string, spaces: Space[]
     await syncDashboards(ctx, space, orgId);
   }
 
+  if (platformGitops.length) await syncDashboards(ctx, { name: 'platform', gitopsRepos: platformGitops }, PLATFORM_ORG);
+
   // orgs of spaces that no longer exist: reported, never deleted
   const orgs = await call('GET', '/api/orgs?perpage=1000');
   const names = new Set(spaces.map(s => s.name));
@@ -332,7 +342,7 @@ export async function syncGrafana(config: Config, token: string, spaces: Space[]
 export async function dashboardLink(config: Config, token: string, space: string, app: string) {
   const { baseUrl, call } = grafanaApi(config);
   const files = await dashboardFiles(token, `${app}-gitops`);
-  const orgId = await orgIdOf(config, space);
+  const orgId = (await deployMeta(token, app, space)).platform ? PLATFORM_ORG : await orgIdOf(config, space);
   const dashboards = [];
   for (const [path, text] of files) {
     let uid = dashboardUid(app);
@@ -362,7 +372,7 @@ export async function deleteDashboard(config: Config, token: string, space: stri
   try { uid = String(JSON.parse(text).uid || uid).slice(0, 40); } catch { /* invalid JSON: still delete the file */ }
   await commitFn(gitops, `Grafana: delete ${path}`, [{ path, content: null }]);
   const done = [`removed ${gitops}/${path}`];
-  const orgId = await orgIdOf(config, space).catch(() => undefined);
+  const orgId = (await deployMeta(token, app, space)).platform ? PLATFORM_ORG : await orgIdOf(config, space).catch(() => undefined);
   if (orgId) {
     const r = await grafanaApi(config).call('DELETE', `/api/dashboards/uid/${encodeURIComponent(uid)}`, undefined, orgId);
     done.push(r.ok || r.status === 404 ? `removed dashboard ${uid} from Grafana org ${space}` : `Grafana: could not remove ${uid} (HTTP ${r.status}) — delete it there by hand`);

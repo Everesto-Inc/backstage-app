@@ -29,6 +29,7 @@ import { readRegistry } from './everestoRegistry';
 import { collectFacts, levelOf, scoreChecks } from './everestoScorecard';
 import { pipelineInsights } from './everestoPipeline';
 import { collectEsoState, explainStatus, probeUrl } from './everestoStatus';
+import { deployMeta, envConfigured } from './everestoDeployMeta';
 import { argoApp, podLogs, workloads } from './everestoK8s';
 import { expandEntityAdmins, readSpaces, syncGithubAccess } from './everestoAccess';
 import { FLOWERS, createSpace } from './everestoSpaces';
@@ -371,13 +372,13 @@ export const everestoInsightsPlugin = createBackendPlugin({
           if (!validRepo(repo)) { res.status(400).json({ error: 'invalid repo name' }); return; }
           try {
             const project = await member(req, repo);
-            const nsKey = await nsKeyOf(await githubToken(config, OWNER), repo, project);
-            const envs = await Promise.all((['dev', 'prod'] as const).map(async e => ({
+            const meta = await deployMeta(await githubToken(config, OWNER), repo, project);
+            const envs = await Promise.all(meta.envs.map(async e => ({
               env: e,
-              argo: await argoApp(`${e}-${repo}`),
-              k8s: await workloads(`${e}-${nsKey}`, repo), // the app's own namespace (dev-<key> / prod-<key>)
+              argo: await argoApp(meta.argoApp(e)),
+              k8s: await workloads(meta.namespace(e), repo), // the app's own namespace (dev-<key> / prod-<key>)
             })));
-            res.json({ clusterAccess: envs.some(e => e.k8s !== undefined), envs });
+            res.json({ clusterAccess: envs.some(e => e.k8s !== undefined), envs, platform: meta.platform, autoSync: meta.autoSync });
           } catch (e) { fail(res, e); }
         });
 
@@ -471,20 +472,21 @@ export const everestoInsightsPlugin = createBackendPlugin({
           try {
             const project = await member(req, repo);
             const token = await githubToken(config, OWNER);
-            const meta = JSON.parse((await readFile(token, `${repo}-gitops`, 'deployment.json')) ?? '{}');
-            const nsKey = String(meta.nsKey ?? project);
-            const envs = await Promise.all((['dev', 'prod'] as const).map(async envName => {
-              const namespace = `${envName}-${nsKey}`;
+            const meta = await deployMeta(token, repo, project);
+            const envs = await Promise.all(meta.envs.map(async envName => {
+              const namespace = meta.namespace(envName);
               const [git, argo, wl, eso, url] = await Promise.all([
-                readFile(token, `${repo}-gitops`, `apps/${envName}/kustomization.yaml`),
-                argoApp(`${envName}-${repo}`),
+                envConfigured(token, meta, envName),
+                argoApp(meta.argoApp(envName)),
                 workloads(namespace, repo),
-                collectEsoState(repo, envName, namespace),
-                envName === 'dev' && meta.publicUrl ? probeUrl(devHost(repo)) : Promise.resolve(undefined),
+                collectEsoState(repo, envName, namespace,
+                  { store: meta.secretStore(envName), externalSecret: meta.externalSecret, noAccessObject: meta.platform }),
+                envName === 'dev' && meta.raw.publicUrl ? probeUrl(devHost(repo)) : Promise.resolve(undefined),
               ]);
               const steps = explainStatus({
-                env: envName, repo, namespace, clusterReadable: argo !== undefined, gitConfigured: !!git, argo, ...eso,
+                env: envName, repo, namespace, clusterReadable: argo !== undefined, gitConfigured: git, argo, ...eso,
                 pods: wl?.pods, replicas: replicasOf(wl), events: eventLines(wl), url,
+                platform: meta.platform ? { gitops: meta.gitops, argoApp: meta.argoApp(envName), store: meta.secretStore(envName), autoSync: meta.autoSync } : undefined,
               });
               return { env: envName, namespace, steps };
             }));
@@ -500,8 +502,8 @@ export const everestoInsightsPlugin = createBackendPlugin({
           try {
             const project = await member(req, repo);
             // namespace = <env>-<nsKey> (deployment.json), not <project>-<env> (the old naming)
-            const nsKey = await nsKeyOf(await githubToken(config, OWNER), repo, project);
-            const text = await podLogs(`${logEnv}-${nsKey}`, repo, pod, Number(req.query.tail ?? 200), req.query.previous === '1');
+            const meta = await deployMeta(await githubToken(config, OWNER), repo, project);
+            const text = await podLogs(meta.namespace(logEnv), repo, pod, Number(req.query.tail ?? 200), req.query.previous === '1');
             if (text === undefined) { res.status(404).json({ error: 'pod not found or not readable' }); return; }
             res.json({ pod, env: logEnv, log: text });
           } catch (e) { fail(res, e); }
@@ -526,7 +528,12 @@ export const everestoInsightsPlugin = createBackendPlugin({
             .catch(e => ({ actions: [], warnings: [`SonarQube token check failed: ${e}`] }));
           const sonar = { actions: [...sonarAccess.actions, ...sonarTokens.actions], warnings: [...sonarAccess.warnings, ...sonarTokens.warnings] };
           // Grafana: one org per space, its members, dashboards from <app>-gitops/grafana/ (own failure never blocks)
-          const grafana = await syncGrafana(config, await githubToken(config, OWNER), only ? spaces.filter(s => s.name === only) : spaces, dryRun, owners)
+          // + platform deployments (Backstage itself: protected <app>-gitops) → platform org; on a full run, or when `only` is a platform system
+          const platformGitops = !only || !spaces.some(s => s.name === only)
+            ? (await getEntities({ kind: 'Resource', 'metadata.annotations.everesto.live/protected': 'true' }))
+              .map(e => String(e.metadata.name)).filter(n => n.endsWith('-gitops'))
+            : [];
+          const grafana = await syncGrafana(config, await githubToken(config, OWNER), only ? spaces.filter(s => s.name === only) : spaces, dryRun, owners, platformGitops)
             .catch(e => ({ actions: [], warnings: [`Grafana sync failed: ${e}`] }));
           return {
             ...github,

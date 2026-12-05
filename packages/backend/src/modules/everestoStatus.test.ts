@@ -116,3 +116,32 @@ describe('sonarProblem', () => {
     expect(sonarProblem(418)).toMatch(/HTTP 418/);
   });
 });
+
+describe('explainStatus — platform deployment (Backstage itself)', () => {
+  const platform = { gitops: 'backstage-app-gitops', argoApp: 'prod-backstage', store: 'infisical-backstage', autoSync: true };
+  const raw: Raw = {
+    env: 'prod', repo: 'backstage-app', namespace: 'prod-backstage', clusterReadable: true, gitConfigured: true, platform,
+    argo: { exists: true, sync: 'Synced', health: 'Healthy' } as any,
+    access: undefined, store: { ready: true }, appSecret: { ready: true },
+    pods: [{ phase: 'Running', ready: true, restarts: 0 }], replicas: 1, now: Date.parse('2026-12-05T20:00:00Z'),
+  };
+  it('uses its own names and skips the per-app login step', () => {
+    const steps = explainStatus(raw);
+    expect(steps.map(s => s.id)).toEqual(['git', 'argo', 'store', 'sync', 'secrets', 'run']);
+    expect(steps.every(s => s.state === 'ok')).toBe(true);
+    expect(steps.find(s => s.id === 'git')?.detail).toBe('backstage-app-gitops/apps/prod');
+    expect(steps.find(s => s.id === 'argo')?.detail).toBe('prod-backstage');
+    expect(steps.find(s => s.id === 'store')?.detail).toBe('ClusterSecretStore infisical-backstage');
+  });
+  it('out of sync = ArgoCD is about to sync it (auto-sync), no Sync button', () => {
+    const sync = explainStatus({ ...raw, argo: { exists: true, sync: 'OutOfSync', health: 'Healthy' } as any }).find(s => s.id === 'sync');
+    expect(sync?.state).toBe('wait');
+    expect(sync?.fix).toBeUndefined();
+    expect(sync?.detail).toMatch(/automatically/);
+  });
+  it('missing ArgoCD app = a platform-team setup step, not "wait for platform-tenants"', () => {
+    const argo = explainStatus({ ...raw, argo: { exists: false } as any }).find(s => s.id === 'argo');
+    expect(argo?.state).toBe('fail');
+    expect(argo?.fix?.text).toMatch(/argocd\//);
+  });
+});

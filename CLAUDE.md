@@ -2,7 +2,8 @@
 
 > Backstage developer portal for the everesto.live platform — https://backstage.everesto.live
 > Parent `oracle/CLAUDE.md` applies (free tier only, ARM images, ArgoCD deploys everything).
-> Deployment manifests live in the sibling repo `../gitops-backstage/` (public — no secrets, no internal IPs).
+> Deployment manifests live in the sibling repo `../backstage-app-gitops/` (public — no secrets, no internal IPs).
+> `../gitops-backstage/` is the PLATFORM gitops repo (tenant files, ArgoCD config, secret store) — not Backstage's deployment.
 
 ---
 
@@ -19,8 +20,8 @@
 | Secrets (prod) | Infisical project `backstage`/`prod` → ClusterSecretStore `infisical-backstage` (login in ns `external-secrets`) → ESO → secret `backstage-secrets` in ns `prod-backstage` |
 | Secrets (local) | none |
 | Permissions | custom policy `packages/backend/src/modules/permissionPolicy.ts` (writes = `platform-team` only) |
-| Image | `ghcr.io/everesto-inc/backstage`, linux/arm64, built by `.github/workflows/ci.yml` |
-| Deploy | CI bumps tag in `gitops-backstage/apps/prod/values.yaml` → ArgoCD app `prod-backstage` (project `backstage`, path `apps/prod`) → ns `prod-backstage` → NodePort 30700 → Traefik on alb |
+| Image | `ghcr.io/everesto-inc/backstage`, linux/arm64 — `packages/backend/Dockerfile` builds everything (multi-stage), CI = Loop v1.2 (`.github/workflows/ci.yml`, `ci/test.sh`, `ci/lint.sh`) |
+| Deploy | CI (job `deploy`, after Loop pushed the image) bumps the tag in `backstage-app-gitops/apps/prod/values.yaml` → ArgoCD app `prod-backstage` (project `backstage`, auto-sync) → ns `prod-backstage` → NodePort 30700 → Traefik on alb. Deployment page in Backstage is read-only (`deployment.json` → `platform` block, `everestoDeployMeta.ts`) |
 | Environments | **dev** = local (`yarn start`) · **prod** = K3s ns `prod-backstage` (only one in-cluster copy) |
 
 ## Config files
@@ -314,6 +315,7 @@ Org data lives in the private repo `Everesto-Inc/everesto-catalog` (sibling fold
 | `everestoDeploy.ts` | CD flows: create / deploy / promote / delete, secrets |
 | `everestoManifests.ts` · `everestoRunbook.ts` · `everestoTenants.ts` · `everestoInfisical.ts` | pure YAML · runbook · platform tenant files · Infisical client |
 | `everestoStatus.ts` | status chain (plain-language "what is next") |
+| `everestoDeployMeta.ts` | how an app is deployed (`<app>-gitops/deployment.json`): tenant naming rules, or a `platform` block (Backstage itself: prod only, Helm, own ArgoCD app / Infisical project, auto-sync, read-only) |
 | `everestoAccess.ts` · `everestoSonarAccess.ts` · `everestoGrafana.ts` | access sync (GitHub, ArgoCD, SonarQube, Grafana orgs + dashboards from git) |
 | `everestoMembers.ts` · `everestoSpaces.ts` · `everestoRegistry.ts` · `everestoCatalogGuard.ts` | members · create space · app registry · catalog guard |
 | `everestoManage.ts` · `everestoActions.ts` · `everestoYaml.ts` · `everestoCommon.ts` | app tools/delete · template actions + GitHub/Sonar clients · YAML parser helpers · shared helpers |

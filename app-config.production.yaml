@@ -49,7 +49,7 @@ backend:
       # POSTGRES_PASSWORD over the public OCI↔GCP hop.
       #
       # The CA PEM comes from Infisical key POSTGRES_CA → ESO → k8s secret
-      # backstage-secrets → mounted read-only at the path below (gitops-backstage/values.yaml).
+      # backstage-secrets → mounted read-only at the path below (backstage-app-gitops/apps/prod/values.yaml).
       # If the file is missing the backend fails fast at startup rather than silently
       # falling back to an unverified connection.
       ssl:
@@ -88,7 +88,7 @@ auth:
 
 # GitHub = the GitHub App "backstage-tailored" installed on Everesto-Inc (no personal token).
 # Used to read the private catalog repo and (Software Templates) to create repos.
-# Values from Infisical backstage/prod via ESO (gitops-backstage ExternalSecret).
+# Values from Infisical backstage/prod via ESO (backstage-app-gitops ExternalSecret).
 integrations:
   github:
     - host: github.com

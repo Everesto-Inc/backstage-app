@@ -1,24 +1,45 @@
-# This dockerfile builds an image for the backend package.
-# It should be executed with the root of the repo as docker context.
+# Backstage image — self-contained: `docker build -f packages/backend/Dockerfile .` from the repo root builds
+# everything (Loop CI builds it exactly like that; nothing has to be built on the host first).
 #
-# Before building this image, be sure to have run the following commands in the repo root:
+#   build    yarn install (all deps) + yarn build:backend  → dist/skeleton.tar.gz + dist/bundle.tar.gz
+#   deps     production node_modules only (native modules isolated-vm / better-sqlite3 compiled here)
+#   runtime  node + compiled deps + the bundle + TechDocs (mkdocs) — no compilers, no package managers
 #
-# yarn install --immutable
-# yarn tsc
-# yarn build:backend
-#
-# Host build steps (yarn install, yarn build:backend) must use the same
-# Node version as the FROM image below. Mismatched versions break native modules.
-#
-# Once the commands have been run, you can build the image using `yarn build-image`
-#
-# Two stages: native modules (isolated-vm, better-sqlite3) are compiled in `deps`,
-# which has python3/g++/make. The final image only gets the compiled node_modules,
-# so no compiler toolchain ships to production.
+# Cache (CI: GitHub Actions cache, mode=max): the `yarn install` layers re-run only when a package.json or
+# yarn.lock changes; a code change rebuilds only the bundle. Builds need ~6 GB RAM — GitHub's runner,
+# never the A1 VMs.
 
-# ---------- Stage 1: install production dependencies (with build tools) ----------
+# ---------- Stage 1: build the backend + frontend bundle ----------
+FROM node:24-trixie-slim AS build
+
+# hadolint ignore=DL3008
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt,sharing=locked \
+    apt-get update && \
+    apt-get install -y --no-install-recommends python3 g++ make && \
+    rm -rf /var/lib/apt/lists/*
+
+USER node
+WORKDIR /app
+
+# 1) only what `yarn install` reads → this layer stays cached while dependencies don't change
+COPY --chown=node:node .yarn ./.yarn
+COPY --chown=node:node .yarnrc.yml package.json yarn.lock backstage.json tsconfig.json ./
+COPY --chown=node:node packages/app/package.json packages/app/
+COPY --chown=node:node packages/backend/package.json packages/backend/
+RUN --mount=type=cache,target=/home/node/.yarn/berry,sharing=locked,uid=1000,gid=1000 \
+    yarn install --immutable
+
+# 2) the code + build config → bundle
+COPY --chown=node:node packages ./packages
+COPY --chown=node:node app-config.yaml app-config.production.yaml ./
+RUN yarn build:backend && \
+    mkdir /tmp/skeleton && tar xzf packages/backend/dist/skeleton.tar.gz -C /tmp/skeleton
+
+# ---------- Stage 2: install production dependencies (with build tools) ----------
 FROM node:24-trixie-slim AS deps
 
+# hadolint ignore=DL3008
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt,sharing=locked \
     apt-get update && \
@@ -30,20 +51,17 @@ USER node
 WORKDIR /app
 
 COPY --chown=node:node .yarn ./.yarn
-COPY --chown=node:node .yarnrc.yml ./
-COPY --chown=node:node backstage.json ./
+COPY --chown=node:node .yarnrc.yml backstage.json yarn.lock package.json ./
 
 ENV NODE_ENV=production
 
-# The skeleton contains the package.json of each package in the monorepo,
-# and along with yarn.lock and the root package.json, that's enough to run yarn install.
-COPY --chown=node:node yarn.lock package.json packages/backend/dist/skeleton.tar.gz ./
-RUN tar xzf skeleton.tar.gz && rm skeleton.tar.gz
-
-RUN --mount=type=cache,target=/home/node/.cache/yarn,sharing=locked,uid=1000,gid=1000 \
+# The skeleton = the package.json of each package (extracted in `build`): copied as files, so this layer and the
+# install below stay cached when only code changed (a tarball would differ on every build).
+COPY --from=build --chown=node:node /tmp/skeleton ./
+RUN --mount=type=cache,target=/home/node/.yarn/berry,sharing=locked,uid=1000,gid=1000 \
     yarn workspaces focus --all --production && rm -rf "$(yarn cache clean)"
 
-# ---------- Stage 2: runtime (no compilers) ----------
+# ---------- Stage 3: runtime (no compilers) ----------
 FROM node:24-trixie-slim
 
 # Pull in Debian security fixes released since the base image was built.
@@ -83,7 +101,8 @@ COPY --from=deps --chown=node:node /app ./
 COPY --chown=node:node examples ./examples
 
 # Then copy the rest of the backend bundle, along with any other files we might want.
-COPY --chown=node:node packages/backend/dist/bundle.tar.gz app-config*.yaml ./
+COPY --chown=node:node app-config.yaml app-config.production.yaml ./
+COPY --from=build --chown=node:node /app/packages/backend/dist/bundle.tar.gz ./
 RUN tar xzf bundle.tar.gz && rm bundle.tar.gz
 
 CMD ["node", "packages/backend", "--config", "app-config.yaml", "--config", "app-config.production.yaml"]

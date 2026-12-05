@@ -96,5 +96,15 @@ export const fmtDuration = (sec?: number) => {
 };
 
 /** The app's namespace per environment: dev-<key> / prod-<key> (key chosen at Create deployment; older: the space). */
+/** Environments of a deployment: annotation everesto.live/envs (Backstage itself: "prod"), else dev + prod. */
+export const envsOf = (e: Entity): ('dev' | 'prod')[] => {
+  const list = (e.metadata.annotations?.['everesto.live/envs'] ?? '').split(',').map(x => x.trim())
+    .filter((x): x is 'dev' | 'prod' => x === 'dev' || x === 'prod');
+  return list.length ? list : ['dev', 'prod'];
+};
+
+/** A platform deployment (Backstage itself): shown read-only — platform-team changes it in git + Infisical. */
+export const isPlatformDeployment = (e: Entity) => e.metadata.annotations?.['everesto.live/protected'] === 'true';
+
 export const nsOf = (e: Entity, env: 'dev' | 'prod') =>
   `${env}-${e.metadata.annotations?.['everesto.live/namespace'] ?? specText(e.spec?.system)}`;

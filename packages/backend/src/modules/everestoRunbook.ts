@@ -69,9 +69,9 @@ export const setupCommands = (repo: string, project: string, hasProd: boolean, n
 };
 
 /** After a secret changed (only when the app already runs in that namespace). */
-export const applySecretsCmd = (repo: string, nsKey: string, env: Env) =>
-  `sudo kubectl -n ${ns(nsKey, env)} annotate externalsecret ${repo} force-sync=$(date +%s) --overwrite\n` +
-  `sudo kubectl -n ${ns(nsKey, env)} rollout restart deployment ${repo}`;
+export const applySecretsCmd = (repo: string, nsKey: string, env: Env, externalSecret = repo, deployment = repo) =>
+  `sudo kubectl -n ${ns(nsKey, env)} annotate externalsecret ${externalSecret} force-sync=$(date +%s) --overwrite\n` +
+  `sudo kubectl -n ${ns(nsKey, env)} rollout restart deployment ${deployment}`;
 
 
 export const runbook = (repo: string, project: string, hasProd: boolean, nsKey = project) => {

@@ -156,7 +156,7 @@ export const ClusterTab = ({ entity }: { entity: Entity }) => {
       <StatusChain entity={entity} />
       <Typography variant="h5" style={{ margin: '24px 0 8px' }}>Cluster details</Typography>
       <Box display="flex" alignItems="center" mb={1}>
-        <Typography variant="body2" color="textSecondary">Live, read-only · only {nsOf(entity, 'dev')} / {nsOf(entity, 'prod')} · refreshed when you open the tab</Typography>
+        <Typography variant="body2" color="textSecondary">Live, read-only · only {d.envs.map(x => nsOf(entity, x.env)).join(' / ')} · refreshed when you open the tab</Typography>
         <Box ml="auto"><Button size="small" onClick={data.retry}>Refresh</Button></Box>
       </Box>
       <Grid container spacing={2}>

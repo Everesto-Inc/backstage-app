@@ -8,6 +8,7 @@ import { Config } from '@backstage/config';
 import { gh, githubToken } from './everestoActions';
 import { readFile } from './everestoManage';
 import { kustomizeTag } from './everestoYaml';
+import { DeployMeta, deployMeta, helmTag } from './everestoDeployMeta';
 import { argoApp } from './everestoK8s';
 
 const OWNER = 'Everesto-Inc';
@@ -141,14 +142,16 @@ function commitsByDay(commits: any[]) {
 }
 
 /** CD: <repo>-gitops — tag + last change per environment. */
-async function gitopsEnvs(token: string, gitops: string) {
+/** Deployed tag per env: kustomization.yaml (tenant apps) or the Helm values (platform deployment). */
+async function gitopsEnvs(token: string, meta: DeployMeta) {
   const envs: Record<string, { tag?: string; at?: string; message?: string; url?: string }> = {};
-  for (const env of ['dev', 'prod']) {
-    const k = await readFile(token, gitops, `apps/${env}/kustomization.yaml`);
+  for (const env of meta.envs) {
+    const values = meta.helmValues?.(env);
+    const k = await readFile(token, meta.gitops, values ?? `apps/${env}/kustomization.yaml`);
     if (!k) continue;
-    const dep = await gh(token, 'GET', `/repos/${OWNER}/${gitops}/commits?path=apps/${env}&per_page=1`);
+    const dep = await gh(token, 'GET', `/repos/${OWNER}/${meta.gitops}/commits?path=apps/${env}&per_page=1`);
     const c = dep.json?.[0];
-    envs[env] = { tag: kustomizeTag(k), at: c?.commit?.committer?.date, message: c?.commit?.message?.split('\n')[0], url: c?.html_url };
+    envs[env] = { tag: values ? helmTag(k) : kustomizeTag(k), at: c?.commit?.committer?.date, message: c?.commit?.message?.split('\n')[0], url: c?.html_url };
   }
   return envs;
 }
@@ -181,12 +184,14 @@ export async function pipelineInsights(config: Config, repo: string, sonarKey?: 
   const scanners = scannerResults(steps);
   const failedStep = lastMain ? steps.find(s => s.conclusion === 'failure')?.name : undefined;
   const perDay = commitsByDay(list(commitsRes));
-  const gitops = `${repo}-gitops`;
-  const envs = await gitopsEnvs(token, gitops);
+  const meta = await deployMeta(token, repo, '');
+  const gitops = meta.gitops;
+  const envs = await gitopsEnvs(token, meta);
   // live ArgoCD status (read-only cluster access) — undefined outside the cluster or without RBAC
   const argo: Record<string, unknown> = {};
-  for (const env of Object.keys(envs)) argo[env] = await argoApp(`${env}-${repo}`);
-  const lastDeploy = envs.dev?.at ? { at: envs.dev.at, message: envs.dev.message ?? '', url: envs.dev.url ?? '' } : undefined;
+  for (const env of meta.envs) if (envs[env]) argo[env] = await argoApp(meta.argoApp(env));
+  const first = envs[meta.envs[0]]; // dev for tenant apps, prod for a prod-only platform deployment
+  const lastDeploy = first?.at ? { at: first.at, message: first.message ?? '', url: first.url ?? '' } : undefined;
 
   return {
     exists: true,

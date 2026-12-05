@@ -13,7 +13,7 @@ import useAsync from 'react-use/esm/useAsync';
 import { STATUS } from '../tools/charts';
 import { CmdBox } from './CreateDeploymentDialog';
 import { SetupStep, SetupSteps } from './CdActions';
-import { ago, insightsTarget, nsOf } from './insights';
+import { ago, envsOf, insightsTarget, isPlatformDeployment, nsOf } from './insights';
 import { useSpaceRole } from './data';
 import { ConfigPanel } from './ConfigPanel';
 import { specText } from '../specText';
@@ -24,14 +24,16 @@ import { specText } from '../specText';
  * dev: developers / maintainers / owners · prod: maintainers / owners (enforced by the backend).
  */
 type Env = 'dev' | 'prod';
-type List = { env: Env; canEdit: boolean; secrets: { name: string; updatedAt: string; placeholder: boolean }[]; applyCmd: string; infisicalUrl: string };
+type List = { env: Env; canEdit: boolean; externalSecret?: string; secrets: { name: string; updatedAt: string; placeholder: boolean }[]; applyCmd: string; infisicalUrl: string };
 const VAR = /^[A-Z][A-Z0-9_]{0,63}$/;
 
 export const SecretsTab = ({ entity }: { entity: Entity }) => {
   const toastApi = useApi(toastApiRef);
   const repo = insightsTarget(entity).repo;
   const project = specText(entity.spec?.system);
-  const [env, setEnv] = useState<Env>('dev');
+  const envs = envsOf(entity);
+  const platform = isPlatformDeployment(entity); // Backstage itself: names only, changed in Infisical by platform-team
+  const [env, setEnv] = useState<Env>(envs[0]);
   const [edit, setEdit] = useState<{ name: string; isNew: boolean } | undefined>();
   const [value, setValue] = useState('');
   const [newName, setNewName] = useState('');
@@ -68,7 +70,7 @@ export const SecretsTab = ({ entity }: { entity: Entity }) => {
     try { setEsoCmd((await call('POST', '/deployment/eso-login')).cmd); } catch (e: any) { toastApi.post({ title: e.message, status: 'danger' }); } finally { setRenewing(false); }
   };
 
-  const { value: steps = [] } = useAsync(async (): Promise<SetupStep[]> => (await call('GET', '/deployment/setup')).commands, [repo]);
+  const { value: steps = [] } = useAsync(async (): Promise<SetupStep[]> => (platform ? [] : (await call('GET', '/deployment/setup')).commands), [repo, platform]);
   const d = list.value;
   const canEdit = !!d?.canEdit;
   const row = { display: 'flex', alignItems: 'center', gap: 12, padding: '8px 0', borderTop: '1px solid rgba(128,128,128,0.15)' } as const;
@@ -76,21 +78,22 @@ export const SecretsTab = ({ entity }: { entity: Entity }) => {
   return (
     <Box maxWidth={980}>
       <Box display="flex" alignItems="center" style={{ gap: 8 }} mb={2}>
-        {(['dev', 'prod'] as Env[]).map(e => (
+        {envs.map(e => (
           <Button key={e} size="small" variant={env === e ? 'contained' : 'outlined'} color="primary" disableElevation
             onClick={() => { setEnv(e); setApplyCmd(undefined); }}>
             {e} · {nsOf(entity, e)}
           </Button>
         ))}
         <Typography variant="caption" color="textSecondary" style={{ marginLeft: 8 }}>
-          {env === 'prod' ? 'prod: only managers can change secrets' : 'dev: developers, maintainers and managers can change secrets'}
+          {platform && 'platform deployment — read-only here: secrets are changed in Infisical by platform-team'}
+          {!platform && (env === 'prod' ? 'prod: only managers can change secrets' : 'dev: developers, maintainers and managers can change secrets')}
         </Typography>
         {d?.infisicalUrl && <Box ml="auto"><Link href={d.infisicalUrl} target="_blank" rel="noopener">Open in Infisical</Link></Box>}
       </Box>
 
       <Box p={2} borderRadius={12} style={{ border: '1px solid rgba(128,128,128,0.25)' }}>
         <Box display="flex" alignItems="center">
-          <Typography variant="subtitle2">Secrets — Infisical / {env} → Kubernetes Secret {repo}</Typography>
+          <Typography variant="subtitle2">Secrets — Infisical / {env} → Kubernetes Secret {d?.externalSecret ?? repo}</Typography>
           {canEdit && <Box ml="auto"><Button size="small" color="primary" variant="outlined" onClick={() => { setEdit({ name: '', isNew: true }); setNewName(''); setValue(''); }}>Add secret</Button></Box>}
         </Box>
         {list.loading && <Box mt={1}><BusyBar busy hint={`Loading ${env} secrets from Infisical…`} /></Box>}
@@ -110,7 +113,7 @@ export const SecretsTab = ({ entity }: { entity: Entity }) => {
             )}
           </div>
         ))}
-        {d && !canEdit && <Typography variant="caption" color="textSecondary">You can see the names; changing {env} secrets needs {env === 'prod' ? 'manager' : 'developer, maintainer or manager'} rights in {project}.</Typography>}
+        {d && !canEdit && !platform && <Typography variant="caption" color="textSecondary">You can see the names; changing {env} secrets needs {env === 'prod' ? 'manager' : 'developer, maintainer or manager'} rights in {project}.</Typography>}
         <Typography variant="caption" color="textSecondary" component="div" style={{ marginTop: 8 }}>
           Values are never shown here — only written. The cluster picks up changes within 5 minutes; the app reads them when it (re)starts.
         </Typography>
@@ -119,18 +122,20 @@ export const SecretsTab = ({ entity }: { entity: Entity }) => {
       <ConfigPanel repo={repo} env={env} />
 
       <Box mt={2}>
-        <CmdBox title={`After changing a secret — apply it now (refresh the secrets now + restart ${repo} in ${nsOf(entity, env)}). Only works once the app runs there: first setup = Edit deployment → Setup commands, then Sync.`} cmd={applyCmd ?? d?.applyCmd ?? ''} />
+        <CmdBox title={platform
+          ? `After changing a secret in Infisical — load it now (refresh ${d?.externalSecret ?? 'the secret'} + restart the pod in ${nsOf(entity, env)}; ~2 min downtime). Otherwise the pod gets it within an hour, on its next restart.`
+          : `After changing a secret — apply it now (refresh the secrets now + restart ${repo} in ${nsOf(entity, env)}). Only works once the app runs there: first setup = Edit deployment → Setup commands, then Sync.`} cmd={applyCmd ?? d?.applyCmd ?? ''} />
       </Box>
 
-      <Box mt={3} p={2} borderRadius={12} style={{ border: '1px solid rgba(128,128,128,0.25)' }}>
+      {!platform && <Box mt={3} p={2} borderRadius={12} style={{ border: '1px solid rgba(128,128,128,0.25)' }}>
         <Typography variant="subtitle2">Setup commands · {env} (control plane, <code>ssho control-plane</code>) — in order, safe to re-run</Typography>
         <Typography variant="caption" color="textSecondary">
           Use them whenever the app does not exist yet in {nsOf(entity, env)}. Explained in detail in the Tech Docs tab of {repo}-gitops.
         </Typography>
         <SetupSteps steps={steps.filter(x => x.env === 'once' || x.env === env)} />
-      </Box>
+      </Box>}
 
-      {isMaintainer && (
+      {isMaintainer && !platform && (
         <Box mt={3} p={2} borderRadius={12} style={{ border: '1px solid rgba(128,128,128,0.25)' }}>
           <Typography variant="subtitle2">Cluster access to secrets</Typography>
           <Typography variant="body2" color="textSecondary">

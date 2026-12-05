@@ -1,6 +1,11 @@
 # Operations runbook
 
-Symptom → likely cause → fix. All cluster commands run on the control-plane (`ssho control-plane`) and are
+Symptom → likely cause → fix, for problems **inside Backstage's features** (sign-in, access sync, templates, tool
+calls). Problems with the running pod itself (won't start, crashes, out of memory, database connection, secrets not
+loading, a deploy that doesn't arrive) are in the deployment's runbook:
+[backstage-app-gitops → Runbook](/catalog/default/resource/backstage-app-gitops/docs/runbook/).
+
+All cluster commands run on the control-plane (`ssho control-plane`) and are
 **read-only** unless the row says otherwise. Deletes in the cluster are never done by hand.
 
 ## Health at a glance
@@ -18,9 +23,6 @@ curl -s -o /dev/null -w '%{http_code}\n' https://backstage.everesto.live        
 |---|---|---|
 | "unable to resolve user identity" at sign-in | the GitHub username is not a `User` in `platform/org.yaml` | add them as a member of a space (flow 6), or add the user to `org.yaml` |
 | A user lost their space right after a change | catalog not refreshed yet (~1–2 min) | wait; the members flow waits for the catalog itself |
-| Pod `CrashLoopBackOff`, log mentions Postgres / TLS | DB host, password or CA changed | check Infisical `backstage/prod` values; `POSTGRES_CA` must match the server's CA |
-| `too many connections` | a new plugin with a big pool | keep `knexConfig.pool.max` at 1–2 per plugin (app-config.production.yaml) |
-| Pod `OOMKilled` | TechDocs build of a large repo, or a burst of catalog work | limit is 1536 Mi; check `kubectl top pod`; raise only if the node allows |
 | "GitHub App not configured" in an action | `GITHUB_APP_*` missing / App not installed on the repo | Infisical values + App installation (all repos of `Everesto-Inc`) |
 | Create deployment says Infisical failed | identity `backstage-platform` expired or lost org admin | fix in Infisical; Create deployment created nothing (Infisical runs first) — retry |
 | `platform-tenants` "synchronization tasks are not valid" | `appproject-platform.yaml` changed in git but not applied | `sudo kubectl apply -f platform/appproject-platform.yaml` (the only manual apply) |
@@ -36,5 +38,5 @@ curl -s -o /dev/null -w '%{http_code}\n' https://backstage.everesto.live        
 | Upgrade Backstage | `yarn backstage-cli versions:bump` on a branch → `yarn tsc && yarn test` → PR → merge (CI deploys) |
 | Audit exception | add it to **both** `.yarnrc.yml` (`npmAuditIgnoreAdvisories`) and `.trivyignore`, with a reason and a date |
 | Add a platform-team member | add the username to `platform-team` in `everesto-catalog/platform/org.yaml` (grants ArgoCD admin, Redis UI, Sonar admin via the sync) |
-| Roll back | revert the tag commit in `gitops-backstage/apps/prod/values.yaml` |
+| Roll back | revert the tag commit in `backstage-app-gitops/apps/prod/values.yaml` (ArgoCD syncs it) |
 | Run locally against real tools | don't — use Guest + the local catalog; real tokens stay in Infisical |

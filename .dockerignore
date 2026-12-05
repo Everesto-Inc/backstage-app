@@ -1,8 +1,15 @@
+# Build context of packages/backend/Dockerfile (repo root). The image builds everything itself, so sources are IN;
+# local build output, dependencies and anything secret are OUT.
 .git
+.github
+node_modules
+packages/*/node_modules
+packages/*/dist
+dist-types
+coverage
 .yarn/cache
 .yarn/install-state.gz
-node_modules
-packages/*/src
-packages/*/node_modules
-plugins
 *.local.yaml
+*-credentials.yaml
+.env
+.env.*

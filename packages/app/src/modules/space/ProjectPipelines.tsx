@@ -62,14 +62,7 @@ const PipelineCard = ({ e, project, tools, kind }: { e: Entity; project: string;
       </div>
 
       {kind === 'ci' && <RealCiMetrics entity={e} />}
-      {kind === 'cd' && !isProtected(e) && <RealCdMetrics entity={e} />}
-      {kind === 'cd' && isProtected(e) && (
-        <Box px={3} pb={2}>
-          <Typography variant="body2" color="textSecondary">
-            Platform deployment — deploys <b>{deployedApp(e)}</b>, managed by Argo CD (auto-sync on every image bump).
-          </Typography>
-        </Box>
-      )}
+      {kind === 'cd' && <RealCdMetrics entity={e} />}
 
       {editing && kind !== 'cd' && <EditPipelineDialog entity={e} repoOnly={kind === 'repo'} onClose={() => setEditing(false)} />}
       {editing && kind === 'cd' && (

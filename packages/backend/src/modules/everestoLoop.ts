@@ -130,11 +130,20 @@ ${testCommand ? `      test-command: ${testCommand}\n` : ''}      lint: ${sw.lin
 `;
 }
 
-const lineRe = (key: string) => new RegExp(String.raw`^( {6})${key}: *(\S+) *$`, 'm');
+/** `      <key>: <value>` of the Loop call — one literal regex per known key (no regex built from input). */
+const LINE: Record<BoolSwitch | 'trivy' | 'stack', RegExp> = {
+  stack: /^( {6})stack: *(\S+) *$/m,
+  tests: /^( {6})tests: *(\S+) *$/m,
+  lint: /^( {6})lint: *(\S+) *$/m,
+  semgrep: /^( {6})semgrep: *(\S+) *$/m,
+  sonarqube: /^( {6})sonarqube: *(\S+) *$/m,
+  trivy: /^( {6})trivy: *(\S+) *$/m,
+};
+const lineRe = (key: keyof typeof LINE) => LINE[key];
 
 /** Current switches of a v1.1 ci.yml (missing key = Loop's default). */
 export function readSwitches(ci: string): Switches {
-  const get = (k: string) => lineRe(k).exec(ci)?.[2];
+  const get = (k: keyof typeof LINE) => lineRe(k).exec(ci)?.[2];
   return {
     tests: get('tests') !== 'false',
     lint: get('lint') === 'true',

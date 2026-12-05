@@ -16,6 +16,7 @@ import { err } from './everestoCommon';
 import { OWNER, allowed, appInfo, commit, readFile } from './everestoManage';
 import { Env, NAME } from './everestoManifests';
 import { ROLE } from './everestoRoles';
+import { deployMeta, helmConfigEnv } from './everestoDeployMeta';
 
 export type ConfigVar = { name: string; value: string };
 
@@ -89,8 +90,16 @@ async function ctx(config: Config, repo: string, env: Env) {
 }
 
 export async function configList(config: Config, repo: string, env: Env, refs: string[]) {
-  const { project, yaml } = await ctx(config, repo, env);
+  const { token, project, gitops, yaml } = await ctx(config, repo, env);
   if (!allowed(refs, project, [...ROLE.MEMBER])) throw err(403, `only members of ${project} can see the config`);
+  const meta = await deployMeta(token, repo, project);
+  const values = meta.helmValues?.(env);
+  if (values) { // platform deployment (Helm chart): shown, changed in git by platform-team
+    const text = await readFile(token, gitops, values);
+    if (text === undefined) return { env, vars: [], editable: false, canEdit: false, reason: `no ${env} deployment` };
+    return { env, vars: helmConfigEnv(text), editable: false, canEdit: false,
+      reason: `platform deployment (Helm chart) — change extraEnvVars in ${gitops}/${values} with a pull request` };
+  }
   const canEdit = allowed(refs, project, [...(env === 'prod' ? ROLE.PROD : ROLE.DEV)]);
   if (yaml === undefined) return { env, vars: [], editable: false, canEdit, reason: `no ${env} deployment yet` };
   const reason = editableReason(yaml);
@@ -99,6 +108,7 @@ export async function configList(config: Config, repo: string, env: Env, refs: s
 
 export async function configSet(config: Config, repo: string, env: Env, rawVars: unknown, refs: string[], who: string) {
   const { token, project, gitops, path, yaml } = await ctx(config, repo, env);
+  if ((await deployMeta(token, repo, project)).platform) throw err(409, `platform deployment — change its config in ${gitops} with a pull request`);
   const roles = env === 'prod' ? ROLE.PROD : ROLE.DEV;
   if (!allowed(refs, project, [...roles])) throw err(403, `only ${env === 'prod' ? 'managers' : 'developers, maintainers and managers'} of ${project} can change ${env} config`);
   if (yaml === undefined) throw err(404, `${repo} has no ${env} deployment`);

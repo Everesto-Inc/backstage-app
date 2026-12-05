@@ -40,6 +40,11 @@ export const infisicalProject = (space: string, repo: string) => `${space}-${rep
 export const legacyInfisicalProject = (repo: string) => `${repo}-gitops`;
 
 type Api = Awaited<ReturnType<typeof infisical>>['api'];
+/** An Infisical project by its exact name (platform deployments name theirs in deployment.json). */
+export async function findInfisicalProjectNamed(api: Api, name: string): Promise<any> {
+  const all = ((await api('GET', '/api/v1/workspace')).json?.workspaces ?? []) as any[];
+  return all.find(w => w.name === name || w.slug === name);
+}
 /** The application's Infisical project: new name first, then the legacy one. undefined = none yet. */
 export async function findInfisicalProject(api: Api, space: string, repo: string): Promise<any> {
   const all = ((await api('GET', '/api/v1/workspace')).json?.workspaces ?? []) as any[];

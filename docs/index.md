@@ -4,7 +4,8 @@
 > portal does, where its pieces live, and which page to read next. No Backstage experience needed.
 
 **URL:** <https://backstage.everesto.live> · **Code:** `Everesto-Inc/backstage-app` · **Deployed by:**
-`Everesto-Inc/gitops-backstage` · **Org data:** `Everesto-Inc/everesto-catalog` (private)
+`Everesto-Inc/backstage-app-gitops` ([its docs](/catalog/default/resource/backstage-app-gitops/docs)) · **Platform
+gitops:** `Everesto-Inc/gitops-backstage` (tenant files, ArgoCD config) · **Org data:** `Everesto-Inc/everesto-catalog` (private)
 
 ## What it is, in one paragraph
 
@@ -39,6 +40,7 @@ flowchart LR
 | know where data lives (git, Postgres, tools) | [Data model](data.md) |
 | understand who may do what | [Permissions & roles](permissions.md) |
 | ship a change to Backstage | [Deployment & configuration](deployment.md) |
+| run, watch or fix the deployed portal | [backstage-app-gitops docs](/catalog/default/resource/backstage-app-gitops/docs) |
 | fix something at 2 a.m. | [Operations runbook](operations.md) |
 | know *why* it's built this way | [Design decisions](decisions.md) |
 
