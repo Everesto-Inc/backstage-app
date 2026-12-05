@@ -78,6 +78,80 @@ export function githubProblem(status: number, repo: string): string | undefined 
   return `GitHub answered HTTP ${status} — try again; if it stays, tell the platform team.`;
 }
 
+// GitHub answers an error OBJECT (not a list) e.g. for an empty repo or unknown branch — never crash on it
+const list = (r: { json?: unknown }): any[] => (Array.isArray(r.json) ? (r.json) : []);
+
+/** Pure: the Code card — visibility, open pull requests, languages, last commits. */
+function codeOf(repoJson: any, branch: string, prsRes: { json?: unknown }, commitsRes: { json?: unknown }, langRes: { json?: unknown }) {
+  const langs = (langRes.json ?? {}) as Record<string, number>;
+  const langTotal = Object.values(langs).reduce((a, b) => a + b, 0) || 1;
+  return {
+    visibility: repoJson.visibility as string,
+    defaultBranch: branch,
+    pushedAt: repoJson.pushed_at as string,
+    openPulls: list(prsRes).map(p => ({ number: p.number, title: p.title, author: p.user?.login, createdAt: p.created_at, url: p.html_url, draft: p.draft })),
+    languages: Object.entries(langs).map(([name, bytes]) => ({ name, pct: Math.round((bytes / langTotal) * 100) })),
+    lastCommits: list(commitsRes).slice(0, 8).map(c => ({
+      sha: String(c.sha).slice(0, 7), message: String(c.commit?.message ?? '').split('\n')[0], author: c.author?.login ?? c.commit?.author?.name, at: c.commit?.committer?.date, url: c.html_url,
+    })),
+  };
+}
+
+/** Pure: a GitHub Actions run → the CI tab row. */
+const runOf = (r: any) => ({
+  id: r.id,
+  number: r.run_number,
+  sha: String(r.head_sha).slice(0, 7),
+  branch: r.head_branch,
+  event: r.event,
+  actor: r.actor?.login,
+  title: r.display_title,
+  status: r.status,
+  conclusion: r.conclusion,
+  createdAt: r.created_at,
+  durationSec: r.updated_at ? Math.max(0, (Date.parse(r.updated_at) - Date.parse(r.run_started_at ?? r.created_at)) / 1000) : undefined,
+  url: r.html_url,
+});
+
+/** All steps of a run: Loop guard job (Gitleaks, Trivy deps) + ci job (tests, Semgrep, Sonar, image). */
+async function stepsOf(token: string, repo: string, runId: number): Promise<Step[]> {
+  const jobs = await gh(token, 'GET', `/repos/${OWNER}/${repo}/actions/runs/${runId}/jobs`);
+  return ((jobs.json?.jobs ?? []) as any[]).flatMap(j => j.steps ?? []);
+}
+
+/** Pure: scanner → step conclusion (success | failure | skipped | null = not reached); scanners without a step are left out. */
+function scannerResults(steps: Step[]) {
+  const scanners: Record<string, string | null> = {};
+  for (const [k, re] of Object.entries(SCANNERS)) {
+    const st = steps.find(s => re.test(s.name));
+    if (st) scanners[k] = st.conclusion;
+  }
+  return scanners;
+}
+
+/** Pure: commits per day over the last DAYS days. */
+function commitsByDay(commits: any[]) {
+  const perDay: Record<string, number> = Object.fromEntries(lastDays().map(d => [d, 0]));
+  for (const c of commits) {
+    const d = dayKey(new Date(c.commit?.committer?.date ?? c.commit?.author?.date));
+    if (d in perDay) perDay[d] += 1;
+  }
+  return perDay;
+}
+
+/** CD: <repo>-gitops — tag + last change per environment. */
+async function gitopsEnvs(token: string, gitops: string) {
+  const envs: Record<string, { tag?: string; at?: string; message?: string; url?: string }> = {};
+  for (const env of ['dev', 'prod']) {
+    const k = await readFile(token, gitops, `apps/${env}/kustomization.yaml`);
+    if (!k) continue;
+    const dep = await gh(token, 'GET', `/repos/${OWNER}/${gitops}/commits?path=apps/${env}&per_page=1`);
+    const c = dep.json?.[0];
+    envs[env] = { tag: kustomizeTag(k), at: c?.commit?.committer?.date, message: c?.commit?.message?.split('\n')[0], url: c?.html_url };
+  }
+  return envs;
+}
+
 export async function pipelineInsights(config: Config, repo: string, sonarKey?: string) {
   const token = await githubToken(config, OWNER);
   const since = new Date(Date.now() - DAYS * 864e5).toISOString();
@@ -93,71 +167,21 @@ export async function pipelineInsights(config: Config, repo: string, sonarKey?: 
     gh(token, 'GET', `/repos/${OWNER}/${repo}/pulls?state=open&per_page=50`),
     gh(token, 'GET', `/repos/${OWNER}/${repo}/languages`),
   ]);
-  // GitHub answers an error OBJECT (not a list) e.g. for an empty repo or unknown branch — never crash on it
-  const list = (r: { json?: unknown }) => (Array.isArray(r.json) ? (r.json) : []);
-  const langTotal = Object.values((langRes.json ?? {}) as Record<string, number>).reduce((a, b) => a + b, 0) || 1;
-  const code = repoRes.ok ? {
-    visibility: repoRes.json.visibility as string,
-    defaultBranch: branch,
-    pushedAt: repoRes.json.pushed_at as string,
-    openPulls: list(prsRes).map(p => ({ number: p.number, title: p.title, author: p.user?.login, createdAt: p.created_at, url: p.html_url, draft: p.draft })),
-    languages: Object.entries((langRes.json ?? {}) as Record<string, number>).map(([name, bytes]) => ({ name, pct: Math.round((bytes / langTotal) * 100) })),
-    lastCommits: list(commitsRes).slice(0, 8).map(c => ({
-      sha: String(c.sha).slice(0, 7), message: String(c.commit?.message ?? '').split('\n')[0], author: c.author?.login ?? c.commit?.author?.name, at: c.commit?.committer?.date, url: c.html_url,
-    })),
-  } : undefined;
+  const code = repoRes.ok ? codeOf(repoRes.json, branch, prsRes, commitsRes, langRes) : undefined;
   if (runsRes.status === 404) return { exists: false };
 
-  const runs = ((runsRes.json?.workflow_runs ?? []) as any[])
-    .filter(r => r.name === 'CI')
-    .map(r => ({
-      id: r.id,
-      number: r.run_number,
-      sha: String(r.head_sha).slice(0, 7),
-      branch: r.head_branch,
-      event: r.event,
-      actor: r.actor?.login,
-      title: r.display_title,
-      status: r.status,
-      conclusion: r.conclusion,
-      createdAt: r.created_at,
-      durationSec: r.updated_at ? Math.max(0, (Date.parse(r.updated_at) - Date.parse(r.run_started_at ?? r.created_at)) / 1000) : undefined,
-      url: r.html_url,
-    }));
+  const runs = ((runsRes.json?.workflow_runs ?? []) as any[]).filter(r => r.name === 'CI').map(runOf);
 
   // scanner results = step conclusions of the latest completed run on main
   const lastMain = ((runsRes.json?.workflow_runs ?? []) as any[]).find(
     r => r.name === 'CI' && r.head_branch === branch && r.status === 'completed',
   );
-  const scanners: Record<string, string | null> = {};
-  let failedStep: string | undefined;
-  if (lastMain) {
-    const jobs = await gh(token, 'GET', `/repos/${OWNER}/${repo}/actions/runs/${lastMain.id}/jobs`);
-    // all jobs: Loop guard job (Gitleaks, Trivy deps) + ci job (tests, Semgrep, Sonar, image)
-    const steps: Step[] = ((jobs.json?.jobs ?? []) as any[]).flatMap(j => j.steps ?? []);
-    for (const [k, re] of Object.entries(SCANNERS)) {
-      const st = steps.find(s => re.test(s.name));
-      if (st) scanners[k] = st.conclusion; // success | failure | skipped | null(not reached)
-    }
-    failedStep = steps.find(s => s.conclusion === 'failure')?.name;
-  }
-
-  const perDay: Record<string, number> = Object.fromEntries(lastDays().map(d => [d, 0]));
-  for (const c of list(commitsRes)) {
-    const d = dayKey(new Date(c.commit?.committer?.date ?? c.commit?.author?.date));
-    if (d in perDay) perDay[d] += 1;
-  }
-
-  // CD: <repo>-gitops — tag + last change per environment
-  const envs: Record<string, { tag?: string; at?: string; message?: string; url?: string }> = {};
+  const steps: Step[] = lastMain ? await stepsOf(token, repo, lastMain.id) : [];
+  const scanners = scannerResults(steps);
+  const failedStep = lastMain ? steps.find(s => s.conclusion === 'failure')?.name : undefined;
+  const perDay = commitsByDay(list(commitsRes));
   const gitops = `${repo}-gitops`;
-  for (const env of ['dev', 'prod']) {
-    const k = await readFile(token, gitops, `apps/${env}/kustomization.yaml`);
-    if (!k) continue;
-    const dep = await gh(token, 'GET', `/repos/${OWNER}/${gitops}/commits?path=apps/${env}&per_page=1`);
-    const c = dep.json?.[0];
-    envs[env] = { tag: kustomizeTag(k), at: c?.commit?.committer?.date, message: c?.commit?.message?.split('\n')[0], url: c?.html_url };
-  }
+  const envs = await gitopsEnvs(token, gitops);
   // live ArgoCD status (read-only cluster access) — undefined outside the cluster or without RBAC
   const argo: Record<string, unknown> = {};
   for (const env of Object.keys(envs)) argo[env] = await argoApp(`${env}-${repo}`);
