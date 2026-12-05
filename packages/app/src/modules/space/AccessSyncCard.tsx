@@ -13,15 +13,16 @@ import { BusyBar, BusyButton } from './Busy';
 /**
  * Platform-team only: "Access check" — an audit / repair tool. Day to day there is nothing to click:
  * adding or removing a member applies that space's access right away, and a full sync runs every 30 min.
- *   Check now          = dry run of a FULL sync (changes nothing) → differences grouped by system
- *   Fix differences    = apply exactly that full sync
+ *   Sync now           = run the FULL sync now (same as the 30-min one) → what changed, grouped by system
+ *   Preview            = dry run of it (changes nothing) → differences grouped by system
  * Backend: GET /api/everesto/access/status · POST /api/everesto/access/sync?dryRun=1|0
  */
 type Report = { dryRun: boolean; actions: string[]; warnings: string[] };
 type LastRun = Report & { at: string; trigger: 'automatic' | 'manual' };
-type System = 'GitHub' | 'ArgoCD' | 'SonarQube';
-const SYSTEMS: System[] = ['GitHub', 'ArgoCD', 'SonarQube'];
+type System = 'GitHub' | 'ArgoCD' | 'SonarQube' | 'Grafana';
+const SYSTEMS: System[] = ['GitHub', 'ArgoCD', 'SonarQube', 'Grafana'];
 const systemOf = (line: string): System => {
+  if (/^(would )?grafana/i.test(line)) return 'Grafana';
   if (/sonarqube/i.test(line)) return 'SonarQube';
   if (/argocd/i.test(line)) return 'ArgoCD';
   return 'GitHub';
@@ -29,11 +30,11 @@ const systemOf = (line: string): System => {
 const summary = (r: Report) => {
   const n = r.actions.length;
   const w = r.warnings.length;
-  if (!r.dryRun) return `Fixed — ${n} change(s) applied, ${w} warning(s)`;
+  if (!r.dryRun) return `Synced — ${n} change(s) applied, ${w} warning(s)`;
   if (n === 0 && w === 0) return '✓ Everything matches Backstage';
-  return `Check — ${n} difference(s), ${w} warning(s)`;
+  return `Preview — ${n} difference(s), ${w} warning(s) — nothing changed yet`;
 };
-const clean = (line: string) => line.replace(/^would /, '').replace(/^SonarQube: /, '');
+const clean = (line: string) => line.replace(/^would /, '').replace(/^(SonarQube|Grafana): /, '');
 
 const Group = ({ system, actions, warnings }: { system: System; actions: string[]; warnings: string[] }) => {
   const [open, setOpen] = useState(false);
@@ -88,17 +89,17 @@ export const AccessSyncCard = () => {
       const r: Report = await api('POST', `/access/sync?dryRun=${dryRun ? '1' : '0'}`);
       setReport(r);
       if (!dryRun) {
-        alertApi.post({ message: `Access fixed — ${r.actions.length} change(s) applied`, severity: 'success', display: 'transient' });
+        alertApi.post({ message: `Synced — ${r.actions.length} change(s) applied`, severity: 'success', display: 'transient' });
         status.retry();
       }
-    } catch (e: any) { alertApi.post({ message: `Access ${dryRun ? 'check' : 'fix'} failed: ${e.message}`, severity: 'error' }); } finally { setBusy(undefined); }
+    } catch (e: any) { alertApi.post({ message: `${dryRun ? 'Preview' : 'Sync'} failed: ${e.message}`, severity: 'error' }); } finally { setBusy(undefined); }
   };
   const last = status.value?.lastRun;
   const differences = report ? report.actions.length : 0;
 
   return (
     <Box mt={3} p={2} borderRadius={12} style={{ border: '1px solid rgba(128,128,128,0.25)' }}>
-      <Typography variant="subtitle2">Access check · GitHub, ArgoCD, SonarQube (all spaces) — platform admins</Typography>
+      <Typography variant="subtitle2">Access sync · GitHub, ArgoCD, SonarQube, Grafana (all spaces) — platform admins</Typography>
       <Typography variant="body2" color="textSecondary">
         Nothing to do day to day: adding or removing a member applies that space's access right away, and a full sync runs
         {status.value?.everyMinutes ? ` every ${status.value.everyMinutes} minutes` : ' on a schedule'}. Use this to audit or repair.
@@ -118,16 +119,19 @@ export const AccessSyncCard = () => {
       </Box>
 
       <Box mt={1.5} display="flex" style={{ gap: 8 }}>
-        <BusyButton size="small" variant="outlined" busy={busy === 'check'} busyLabel="Checking…" disabled={!!busy} onClick={() => run(true)}>
-          Check now
+        <BusyButton size="small" variant="contained" color="primary" disableElevation busy={busy === 'fix'} busyLabel="Syncing…" disabled={!!busy} onClick={() => run(false)}>
+          Sync now
+        </BusyButton>
+        <BusyButton size="small" variant="outlined" busy={busy === 'check'} busyLabel="Comparing…" disabled={!!busy} onClick={() => run(true)}>
+          Preview
         </BusyButton>
         {report?.dryRun && differences > 0 && (
-          <BusyButton size="small" variant="contained" color="primary" disableElevation busy={busy === 'fix'} busyLabel="Fixing…" disabled={!!busy} onClick={() => run(false)}>
-            Fix {differences} difference{differences > 1 ? 's' : ''}
+          <BusyButton size="small" variant="outlined" color="primary" busy={busy === 'fix'} busyLabel="Syncing…" disabled={!!busy} onClick={() => run(false)}>
+            Apply {differences} difference{differences > 1 ? 's' : ''}
           </BusyButton>
         )}
       </Box>
-      <Box mt={1}><BusyBar busy={!!busy} hint={busy === 'fix' ? 'Applying changes in GitHub, ArgoCD and SonarQube…' : 'Comparing Backstage with GitHub, ArgoCD and SonarQube… (~30 s)'} /></Box>
+      <Box mt={1}><BusyBar busy={!!busy} hint={busy === 'fix' ? 'Syncing GitHub, ArgoCD, SonarQube and Grafana… (~30 s)' : 'Comparing Backstage with GitHub, ArgoCD, SonarQube and Grafana… (~30 s)'} /></Box>
 
       {report && !busy && (
         <Box mt={1}>
