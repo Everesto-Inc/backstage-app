@@ -17,13 +17,13 @@
 import { err } from './everestoCommon';
 
 /** The Loop release new and imported pipelines use — bump with each Loop release. */
-export const LOOP = { sha: '4d70c4efcdad7bd522d60fe13d6c324a83fe0936', version: 'v1.1.2' } as const;
+export const LOOP = { sha: 'ca1bb3ae15c896b0dfd8fd53f808eb8ee8f49390', version: 'v1.2.0' } as const;
 
 export type Stack = 'python' | 'java' | 'docker';
 export const STACKS: Stack[] = ['python', 'java', 'docker'];
 export type Trivy = 'enforce' | 'report';
-export type Switches = { tests: boolean; semgrep: boolean; sonarqube: boolean; trivy: Trivy };
-type BoolSwitch = 'tests' | 'semgrep' | 'sonarqube';
+export type Switches = { tests: boolean; lint?: boolean; semgrep: boolean; sonarqube: boolean; trivy: Trivy };
+type BoolSwitch = 'tests' | 'lint' | 'semgrep' | 'sonarqube';
 
 const USES = /uses: Everesto-Inc\/loop\/\.github\/workflows\/pipeline\.yml@([0-9a-f]{40}) # (\S+)/;
 export const isLoopV11 = (ci: string | undefined) => !!ci && USES.test(ci);
@@ -32,14 +32,17 @@ export const loopRef = (ci: string) => {
   return m ? { sha: m[1], version: m[2] } : undefined;
 };
 
-const MAIN_NEVER_CANCELLED = "  # pull requests: a newer push cancels the older run · main: every commit finishes (each one publishes an image)\n"
-  + "  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}";
+/** One run per branch: a newer push cancels the older run — pull requests and main alike (Loop v1.2). */
+const ONE_RUN_PER_BRANCH = '  # one run per branch: a newer push cancels the older run (a cancelled main run publishes nothing; the next one does)\n'
+  + '  group: ci-${{ github.ref }}';
+const DOCS_ONLY = "paths-ignore: ['docs/**', 'mkdocs.yml', 'catalog-info.yaml', '*.md']";
 
 /**
  * Pure: bring an existing v1.1.x ci.yml up to the current release — run by Edit pipeline on every save.
  *   - `secrets: inherit` → only SONAR_TOKEN (Semgrep: yaml.github-actions.security.secrets-inherit)
- *   - Loop v1.1.<old> → LOOP (same minor only; a new minor is an upgrade the team decides)
- *   - runs on main never cancelled (concurrency group per commit on main, per ref on pull requests)
+ *   - one run per branch: a newer push cancels the older one (pull requests and main)
+ *   - pull requests that only touch docs start no run (like pushes)
+ *   - Loop v1.<old> → LOOP within the same major (v1.1 → v1.2 is compatible: new inputs only)
  */
 export function normalizeCi(ciIn: string) {
   let ci = ciIn;
@@ -48,18 +51,30 @@ export function normalizeCi(ciIn: string) {
     ci = ci.replace(/^ {4}secrets: inherit *$/m, '    secrets:\n      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}   # only what Loop needs — never `inherit` (least privilege)');
     done.push('pass only SONAR_TOKEN to Loop (no more `secrets: inherit`)');
   }
-  const oldGroup = /^ {2}group: ci-\$\{\{ github\.ref \}\} *$/m;
-  if (oldGroup.test(ci)) {
-    ci = ci.replace(oldGroup, MAIN_NEVER_CANCELLED);
-    done.push('runs on main are never cancelled any more');
+  const perCommit = /^ {2}# pull requests: a newer push cancels the older run · main: every commit finishes.*\n {2}group: ci-\$\{\{ github\.event_name == 'pull_request' && github\.ref \|\| github\.sha \}\} *$/m;
+  if (perCommit.test(ci)) {
+    ci = ci.replace(perCommit, ONE_RUN_PER_BRANCH);
+    done.push('a new push cancels the running pipeline (main too)');
+  }
+  const prWithoutFilter = /^ {2}pull_request: *\n(?! {4}paths-ignore)/m;
+  if (prWithoutFilter.test(ci) && /^ {4}paths-ignore: \['docs\/\*\*'/m.test(ci)) {
+    ci = ci.replace(prWithoutFilter, `  pull_request:\n    ${DOCS_ONLY}\n`);
+    done.push('pull requests that only change docs start no pipeline');
   }
   const ref = loopRef(ci);
-  const minor = (v: string) => v.split('.').slice(0, 2).join('.');
-  if (ref && ref.sha !== LOOP.sha && minor(ref.version) === minor(LOOP.version)) {
+  if (ref && ref.sha !== LOOP.sha && compatible(ref.version)) {
     ci = ci.replace(USES, `uses: Everesto-Inc/loop/.github/workflows/pipeline.yml@${LOOP.sha} # ${LOOP.version}`);
     done.push(`Loop ${ref.version} → ${LOOP.version}`);
   }
   return { ci, done };
+}
+
+/** Pure: an older release of the same major (e.g. v1.1.2 while LOOP is v1.2.0) — inputs only ever get added. */
+function compatible(version: string) {
+  const [maj, min, patch] = version.replace(/^v/, '').split('.').map(Number);
+  const [lMaj, lMin, lPatch] = LOOP.version.replace(/^v/, '').split('.').map(Number);
+  if (maj !== lMaj || min < 1) return false;   // v1.0 = stage by stage, another file
+  return min < lMin || (min === lMin && patch < lPatch);
 }
 
 /** Free GitHub arm64 runners are for public repos only — private repos build arm64 with QEMU on x86. */
@@ -85,11 +100,12 @@ on:
     branches: [main]
     paths-ignore: ['docs/**', 'mkdocs.yml', 'catalog-info.yaml', '*.md']   # docs/settings only → no rebuild
   pull_request:
+    paths-ignore: ['docs/**', 'mkdocs.yml', 'catalog-info.yaml', '*.md']
   workflow_dispatch:
 
 concurrency:
-  # pull requests: a newer push cancels the older run · main: every commit finishes (each one publishes an image)
-  group: ci-\${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  # one run per branch: a newer push cancels the older run (a cancelled main run publishes nothing; the next one does)
+  group: ci-\${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -102,7 +118,8 @@ jobs:
       stack: ${stack}
       runner: ${runner}
       tests: ${sw.tests}
-${testCommand ? `      test-command: ${testCommand}\n` : ''}      semgrep: ${sw.semgrep}
+${testCommand ? `      test-command: ${testCommand}\n` : ''}      lint: ${sw.lint ?? false}
+      semgrep: ${sw.semgrep}
       sonarqube: ${sw.sonarqube}
       trivy: ${sw.trivy}
     secrets:
@@ -120,6 +137,7 @@ export function readSwitches(ci: string): Switches {
   const get = (k: string) => lineRe(k).exec(ci)?.[2];
   return {
     tests: get('tests') !== 'false',
+    lint: get('lint') === 'true',
     semgrep: get('semgrep') === 'true',
     sonarqube: get('sonarqube') === 'true',
     trivy: get('trivy') === 'report' ? 'report' : 'enforce',

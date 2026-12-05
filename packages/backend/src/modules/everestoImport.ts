@@ -63,6 +63,7 @@ export function catalogInfo(repo: string, space: string, description: string, sw
     '    everesto.live/gitleaks: "on"',
     `    everesto.live/trivy: "${sw.trivy === 'report' ? 'report' : 'on'}"`,
     ...(sw.tests ? [] : ['    everesto.live/tests: "off"']),
+    ...(sw.lint ? ['    everesto.live/lint: "on"'] : []),
     ...(sw.semgrep ? ['    everesto.live/semgrep: "on"'] : []),
     ...(sw.sonarqube ? [`    sonarqube.org/project-key: ${repo}`] : []),
     ...(sw.dependabot ? ['    everesto.live/dependabot: "on"'] : []),
@@ -119,6 +120,7 @@ Opened by Backstage **Import repository**. Nothing changes until this is merged.
 |---|---|
 | Stack | \`${sw.stack}\` |
 | Tests | ${sw.tests ? 'on' : 'off'} |
+| Lint | ${sw.lint ? 'on' : 'off'} |
 | Semgrep | ${sw.semgrep ? 'on' : 'off'} |
 | SonarQube | ${sw.sonarqube ? 'on (project + SONAR_TOKEN already created)' : 'off'} |
 | Trivy | ${sw.trivy}${sw.trivy === 'report' ? ' ⚠ findings do not fail the build' : ''} |

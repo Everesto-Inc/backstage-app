@@ -21,6 +21,7 @@ const SCANNERS: Record<string, RegExp> = {
   trivyImage: /scan image/i,
   sonarqube: /quality gate/i,
   tests: /tests/i,
+  lint: /^lint/i,
 };
 
 const dayKey = (d: Date) => d.toISOString().slice(0, 10);

@@ -92,8 +92,9 @@ const ANNOTATION_KEY = { sonarqube: 'sonarqube.org/project-key', semgrep: 'evere
 const ANNOTATION_VALUE = { sonarqube: (repo: string) => repo, semgrep: () => 'on', dependabot: () => 'on' };
 
 /** Pure: the catalog annotation a CI switch writes — tests: 'off' when disabled; others: the tool's value when enabled. */
-function annotationFor(tool: 'tests' | 'semgrep' | 'sonarqube', want: boolean, repo: string): [string, string | undefined] {
+function annotationFor(tool: 'tests' | 'lint' | 'semgrep' | 'sonarqube', want: boolean, repo: string): [string, string | undefined] {
   if (tool === 'tests') return ['everesto.live/tests', want ? undefined : 'off'];
+  if (tool === 'lint') return ['everesto.live/lint', want ? 'on' : undefined];
   return [ANNOTATION_KEY[tool], want ? ANNOTATION_VALUE[tool](repo) : undefined];
 }
 
@@ -125,7 +126,7 @@ export function editCiTools(
   return { ci: ci.replaceAll(/\n{3,}/g, '\n\n'), catalog, done };
 }
 
-export type ToolChange = Partial<Record<'sonarqube' | 'semgrep' | 'dependabot' | 'tests', boolean>> & { trivy?: Trivy };
+export type ToolChange = Partial<Record<'sonarqube' | 'semgrep' | 'dependabot' | 'tests' | 'lint', boolean>> & { trivy?: Trivy };
 
 /** Pure: Loop v1.1 — flip switches in ci.yml + the matching catalog annotations. */
 export function editCiSwitches(ciIn: string, catalogIn: string, change: ToolChange, repo: string) {
@@ -133,9 +134,9 @@ export function editCiSwitches(ciIn: string, catalogIn: string, change: ToolChan
   let ci = ciIn;
   let catalog = catalogIn;
   const done: string[] = [];
-  for (const tool of ['tests', 'semgrep', 'sonarqube'] as const) {
+  for (const tool of ['tests', 'lint', 'semgrep', 'sonarqube'] as const) {
     const want = change[tool];
-    if (want === undefined || want === has[tool]) continue;
+    if (want === undefined || want === !!has[tool]) continue;
     ci = setSwitch(ci, tool, want);
     catalog = setAnnotation(catalog, 'Component', undefined, ...annotationFor(tool, want, repo)); // UI shows the switch
     done.push(`${want ? 'add' : 'remove'} ${tool}`);
@@ -173,7 +174,7 @@ function editPipeline(ci: string, catalog: string, change: ToolChange, repo: str
   }
   const loop = /Everesto-Inc\/loop\/stages\/install@([0-9a-f]{40}) # (\S+)/.exec(ci);
   if (!loop) throw err(409, 'pipeline is not built on Loop — edit ci.yml by hand');
-  if (change.tests !== undefined || change.trivy !== undefined) throw err(409, 'tests / Trivy switches need Loop v1.1 — this pipeline is on Loop v1.0');
+  if (change.tests !== undefined || change.lint !== undefined || change.trivy !== undefined) throw err(409, 'tests / lint / Trivy switches need Loop v1.1+ — this pipeline is on Loop v1.0');
   const [, sha, version] = loop;
   const has = { sonarqube: STEP_RE.sonarqube.test(ci), semgrep: STEP_RE.semgrep.test(ci), dependabot: dependabotOn };
   return { ...editCiTools(ci, catalog, change, has, repo, sha, version), has };

@@ -108,6 +108,7 @@ const MANDATORY = new Set(['secrets-scan', 'trivy', 'registry']);
 const TEMPLATE_TOOL: Record<string, string> = {
   'secrets-scan': 'gitleaks',
   semgrep: 'semgrep',
+  lint: 'lint',
   trivy: 'trivy',
   quality: 'sonarqube',
   dependabot: 'dependabot',
@@ -154,7 +155,7 @@ export const CreatePipelineDialog = ({ project, open, onClose, initialStack = 'p
             <div className={classes.label}>{s.name} — what you get</div>
             <Box component="ul" m={0} mt={0.5} pl={2.5}>
               {s.details.map(d => <li key={d}>{d}</li>)}
-              {!repoOnly && <li>Every stack: Loop CI (tests → Gitleaks → Semgrep and SonarQube if switched on below → image build + Trivy → ghcr.io, linux/arm64), catalog entry, Tech Docs; deployment later with “Create deployment”</li>}
+              {!repoOnly && <li>Every stack: Loop CI (Gitleaks, Trivy, tests, lint, Semgrep, SonarQube and the cached image build all run in parallel → ghcr.io once all pass, linux/arm64), catalog entry, Tech Docs; deployment later with “Create deployment”</li>}
             </Box>
           </Box>
         )}
@@ -202,6 +203,7 @@ export const CreatePipelineDialog = ({ project, open, onClose, initialStack = 'p
               // true/false switches of the template (Gitleaks + Trivy always run in the Loop guard)
               sonarqube: !repoOnly && tools.includes('quality'),
               semgrep: !repoOnly && tools.includes('semgrep'),
+              lint: !repoOnly && tools.includes('lint'),
               dependabot: !repoOnly && tools.includes('dependabot'),
             };
             navigate(`/create/templates/default/create-pipeline?formData=${encodeURIComponent(JSON.stringify(formData))}`);

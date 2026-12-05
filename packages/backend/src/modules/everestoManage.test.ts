@@ -1,5 +1,5 @@
 import { editCiSwitches } from './everestoManage';
-import { ciYml } from './everestoLoop';
+import { ciYml, LOOP, readSwitches } from './everestoLoop';
 import { allowed, editCiTools, isProtected } from './everestoManage';
 
 const SHA = 'd288ef304e4f10102727004981f3855ba9fcccf1';
@@ -109,5 +109,20 @@ describe('editCiSwitches (Loop v1.1)', () => {
   });
   it('does nothing when nothing changes', () => {
     expect(editCiSwitches(ci, cat, { sonarqube: false, trivy: 'enforce' }, 'app').done).toEqual([]);
+  });
+});
+
+describe('editCiSwitches — lint on a Loop v1.1 pipeline', () => {
+  const v11 = ciYml('app', 'python', { tests: true, semgrep: false, sonarqube: false, trivy: 'enforce' }, 'ubuntu-24.04-arm')
+    .replace(`@${LOOP.sha} # ${LOOP.version}`, `@${'4d70c4efcdad7bd522d60fe13d6c324a83fe0936'} # v1.1.2`)
+    .replace(/^ {6}lint: false\n/m, '');
+  const cat = 'apiVersion: backstage.io/v1alpha1\nkind: Component\nmetadata:\n  name: app\n  annotations: {}\nspec: {}\n';
+  it('switches lint on AND moves the pipeline to the current Loop (v1.1 has no lint input)', () => {
+    const r = editCiSwitches(v11, cat, { lint: true }, 'app');
+    expect(readSwitches(r.ci).lint).toBe(true);
+    expect(r.ci).toContain(`pipeline.yml@${LOOP.sha} # ${LOOP.version}`);
+    expect(r.catalog).toMatch(/everesto.live\/lint: "?on"?/);
+    expect(r.done[0]).toBe('add lint');
+    expect(r.done).toContain(`Loop v1.1.2 → ${LOOP.version}`);
   });
 });

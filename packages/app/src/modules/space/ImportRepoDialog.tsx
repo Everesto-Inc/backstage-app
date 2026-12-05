@@ -26,6 +26,7 @@ export const ImportRepoDialog = ({ project, open, onClose }: { project: string; 
   const [repo, setRepo] = useState('');
   const [stack, setStack] = useState('python');
   const [tests, setTests] = useState(true);
+  const [lint, setLint] = useState(false);
   const [semgrep, setSemgrep] = useState(false);
   const [sonarqube, setSonarqube] = useState(true);
   const [dependabot, setDependabot] = useState(true);
@@ -42,7 +43,7 @@ export const ImportRepoDialog = ({ project, open, onClose }: { project: string; 
   const submit = async () => {
     setBusy(true);
     try {
-      setResult(await api('POST', `/spaces/${project}/import`, { repo, stack, tests, semgrep, sonarqube, dependabot, trivy }));
+      setResult(await api('POST', `/spaces/${project}/import`, { repo, stack, tests, lint, semgrep, sonarqube, dependabot, trivy }));
     } catch (e: any) {
       toastApi.post({ title: `Import failed: ${e.message}`, status: 'danger' });
     } finally { setBusy(false); }
@@ -102,6 +103,8 @@ export const ImportRepoDialog = ({ project, open, onClose }: { project: string; 
               <Typography variant="subtitle2">Pipeline switches (change later in Edit pipeline)</Typography>
               <FormControlLabel control={<Checkbox color="primary" checked={tests} onChange={e => setTests(e.target.checked)} />}
                 label={<span><b>Tests + coverage</b> <Typography component="span" variant="caption" color="textSecondary">turn off if the repo has no working tests yet</Typography></span>} />
+              <FormControlLabel control={<Checkbox color="primary" checked={lint} onChange={e => setLint(e.target.checked)} />}
+                label={<span><b>Lint</b> <Typography component="span" variant="caption" color="textSecondary">ruff (python) + hadolint (Dockerfile)</Typography></span>} />
               <FormControlLabel control={<Checkbox color="primary" checked={sonarqube} onChange={e => setSonarqube(e.target.checked)} />}
                 label={<span><b>SonarQube</b> <Typography component="span" variant="caption" color="textSecondary">quality gate — creates the project + SONAR_TOKEN</Typography></span>} />
               <FormControlLabel control={<Checkbox color="primary" checked={semgrep} onChange={e => setSemgrep(e.target.checked)} />}

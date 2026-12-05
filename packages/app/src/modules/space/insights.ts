@@ -28,7 +28,7 @@ export type Insights = {
   runs?: Run[];
   lastMainRun?: Run;
   failedStep?: string;
-  scanners?: Partial<Record<'gitleaks' | 'semgrep' | 'trivyDeps' | 'trivyImage' | 'sonarqube' | 'tests', StepResult>>;
+  scanners?: Partial<Record<'gitleaks' | 'semgrep' | 'trivyDeps' | 'trivyImage' | 'sonarqube' | 'tests' | 'lint', StepResult>>;
   commitsPerDay?: { day: string; count: number }[];
   sonar?: {
     exists: boolean;

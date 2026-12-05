@@ -36,17 +36,18 @@ export const SWITCHABLE: Record<string, 'sonarqube' | 'semgrep' | 'dependabot'> 
 const ALWAYS_ON = new Set(['secrets-scan', 'trivy', 'registry']);
 
 type Trivy = 'enforce' | 'report';
-type Extra = { key: 'tests' | 'trivy'; text: string };
+type Extra = { key: 'tests' | 'lint' | 'trivy'; text: string };
 
 /** Platform systems (Backstage itself, Loop) are never deletable from Backstage. */
 const isPlatformSystem = (project: string, annotations?: Record<string, string>) =>
   ['backstage', 'loop'].includes(project) || annotations?.['everesto.live/protected'] === 'true';
 
 /** Pure: Loop v1.1+ is one call with switches — tests and Trivy mode exist only there. */
-const loopSettings = (annotations: Record<string, string>): { loopVersion: string; v11: boolean; initialTests: boolean; initialTrivy: Trivy } => ({
+const loopSettings = (annotations: Record<string, string>): { loopVersion: string; v11: boolean; initialTests: boolean; initialLint: boolean; initialTrivy: Trivy } => ({
   loopVersion: annotations['everesto.live/loop'] ?? '',
   v11: /^v(1\.([1-9]|\d{2,})|[2-9])/.test(annotations['everesto.live/loop'] ?? ''),
   initialTests: annotations['everesto.live/tests'] !== 'off',
+  initialLint: annotations['everesto.live/lint'] === 'on',
   initialTrivy: annotations['everesto.live/trivy'] === 'report' ? 'report' : 'enforce',
 });
 
@@ -55,18 +56,23 @@ const TRIVY_TEXT: Record<Trivy, string> = {
   enforce: 'enforce (vulnerabilities fail the build again)',
 };
 
-/** Pure: the v1.1 switches that changed (tests, Trivy mode), in words. */
-const extraChanges = (tests: boolean, initialTests: boolean, trivy: Trivy, initialTrivy: Trivy): Extra[] => {
+type Flags = { tests: boolean; lint: boolean; trivy: Trivy };
+
+/** Pure: the v1.1+ switches that changed (tests, lint, Trivy mode), in words. */
+const extraChanges = (now: Flags, was: Flags): Extra[] => {
+  const { tests, lint, trivy } = now;
   const out: Extra[] = [];
-  if (tests !== initialTests) out.push({ key: 'tests', text: `${tests ? 'turn on' : 'turn off'} tests + coverage` });
-  if (trivy !== initialTrivy) out.push({ key: 'trivy', text: `Trivy: ${TRIVY_TEXT[trivy]}` });
+  if (tests !== was.tests) out.push({ key: 'tests', text: `${tests ? 'turn on' : 'turn off'} tests + coverage` });
+  if (lint !== was.lint) out.push({ key: 'lint', text: `${lint ? 'turn on' : 'turn off'} lint (ruff / hadolint) — upgrades the pipeline to Loop v1.2` });
+  if (trivy !== was.trivy) out.push({ key: 'trivy', text: `Trivy: ${TRIVY_TEXT[trivy]}` });
   return out;
 };
 
 /** Pure: the request body of a pipeline change — only what changed. */
-const toolsBody = (changes: { key: string; on: boolean }[], extra: Extra[], tests: boolean, trivy: Trivy) => ({
+const toolsBody = (changes: { key: string; on: boolean }[], extra: Extra[], { tests, lint, trivy }: Flags) => ({
   ...Object.fromEntries(changes.map(c => [c.key, c.on])),
   ...(extra.some(x => x.key === 'tests') ? { tests } : {}),
+  ...(extra.some(x => x.key === 'lint') ? { lint } : {}),
   ...(extra.some(x => x.key === 'trivy') ? { trivy } : {}),
 });
 
@@ -94,14 +100,15 @@ export const EditPipelineDialog = ({ entity, onClose, preset, repoOnly }: { enti
   const [result, setResult] = useState<{ done: string[]; warn?: string[] } | undefined>();
 
   // Loop v1.1+: the pipeline is one call with switches — tests and Trivy mode exist only there
-  const { loopVersion, v11, initialTests, initialTrivy } = loopSettings(entity.metadata.annotations ?? {});
+  const { loopVersion, v11, initialTests, initialLint, initialTrivy } = loopSettings(entity.metadata.annotations ?? {});
   const [tests, setTests] = useState(initialTests);
+  const [lint, setLint] = useState(initialLint);
   const [trivy, setTrivy] = useState<Trivy>(initialTrivy);
 
   const changes = Object.entries(SWITCHABLE)
     .filter(([id]) => checked[id] !== initial[id])
     .map(([id, key]) => ({ id, key, on: checked[id] }));
-  const extra = v11 ? extraChanges(tests, initialTests, trivy, initialTrivy) : [];
+  const extra = v11 ? extraChanges({ tests, lint, trivy }, { tests: initialTests, lint: initialLint, trivy: initialTrivy }) : [];
   const hasChanges = changes.length + extra.length > 0;
   const removingSonar = changes.some(c => c.key === 'sonarqube' && !c.on);
 
@@ -111,7 +118,7 @@ export const EditPipelineDialog = ({ entity, onClose, preset, repoOnly }: { enti
   const save = async () => {
     setBusyAction('save');
     try {
-      const out = await call('tools', toolsBody(changes, extra, tests, trivy));
+      const out = await call('tools', toolsBody(changes, extra, { tests, lint, trivy }));
       await catalogApi.refreshEntity(stringifyEntityRef(entity)).catch(() => {});
       setResult(out);
       toastApi.post({ title: `Pipeline of ${repo} saved — CI runs with the new settings`, status: 'success', timeout: 5000 });
@@ -174,6 +181,9 @@ export const EditPipelineDialog = ({ entity, onClose, preset, repoOnly }: { enti
             <FormControlLabel
               control={<Checkbox color="primary" checked={tests} disabled={!canEdit || busy} onChange={e => setTests(e.target.checked)} />}
               label={<span><b>Tests + coverage</b>{' '}<Typography component="span" variant="caption" color="textSecondary">install, run the tests, coverage for SonarQube</Typography></span>} />
+            <FormControlLabel
+              control={<Checkbox color="primary" checked={lint} disabled={!canEdit || busy} onChange={e => setLint(e.target.checked)} />}
+              label={<span><b>Lint</b>{' '}<Typography component="span" variant="caption" color="textSecondary">python: ruff · every stack: hadolint on the Dockerfile — runs in parallel with the other checks</Typography></span>} />
             <Typography variant="subtitle2" style={{ marginTop: 8 }}>Trivy — always scans dependencies and the image</Typography>
             <RadioGroup row value={trivy} onChange={e => setTrivy(e.target.value as Trivy)}>
               <FormControlLabel value="enforce" disabled={!canEdit || busy} control={<Radio color="primary" />} label="Enforce — vulnerabilities fail the build" />

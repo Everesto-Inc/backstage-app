@@ -195,7 +195,7 @@ export const everestoInsightsPlugin = createBackendPlugin({
           const { repo } = req.params;
           if (!validRepo(repo)) { res.status(400).json({ error: 'invalid repo name' }); return; }
           const change: ToolChange = {};
-          for (const k of ['sonarqube', 'semgrep', 'dependabot', 'tests'] as const) {
+          for (const k of ['sonarqube', 'semgrep', 'dependabot', 'tests', 'lint'] as const) {
             if (typeof req.body?.[k] === 'boolean') change[k] = req.body[k];
           }
           if (req.body?.trivy === 'enforce' || req.body?.trivy === 'report') change.trivy = req.body.trivy;
@@ -682,7 +682,7 @@ export const everestoInsightsPlugin = createBackendPlugin({
           const b = req.body ?? {};
           const input: ImportInput = {
             repo: str(b.repo), stack: (STACKS.includes(b.stack) ? b.stack : 'python') as Stack,
-            tests: b.tests !== false, semgrep: b.semgrep === true, sonarqube: b.sonarqube === true,
+            tests: b.tests !== false, lint: b.lint === true, semgrep: b.semgrep === true, sonarqube: b.sonarqube === true,
             dependabot: b.dependabot !== false, trivy: b.trivy === 'report' ? 'report' : 'enforce',
           };
           try {
