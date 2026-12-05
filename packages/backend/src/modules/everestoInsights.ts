@@ -72,6 +72,29 @@ type Workloads = { deployments?: { replicas: number }[]; events?: { reason: stri
 const replicasOf = (wl: Workloads) => wl?.deployments?.reduce((n, d) => n + d.replicas, 0);
 const eventLines = (wl: Workloads) => wl?.events?.map(e => `${e.reason}: ${e.message}`);
 
+/** Pure: roles + GitHub login of a member change — add: one or several roles (body.roles) · remove: one role (body.role). */
+export const memberRequest = (body: any, remove: boolean) => {
+  const roles = [...new Set((Array.isArray(body?.roles) && !remove ? body.roles : [body?.role]) as SpaceRole[])];
+  const login = (typeof body?.username === 'string' ? body.username.trim() : '').replace(/^@/, '');
+  return { roles, login };
+};
+
+export const validMemberRequest = (space: string, roles: SpaceRole[], login: string) =>
+  /^[a-z0-9-]{1,63}$/.test(space) && roles.length > 0 && roles.every(r => SPACE_ROLES.includes(r)) && /^[A-Za-z0-9-]{1,39}$/.test(login);
+
+/** Pure: why the caller may not give / take these roles. */
+export const refusal = (refused: SpaceRole[], mayGive: SpaceRole[], space: string, remove: boolean) => {
+  if (!mayGive.length) return `only maintainers, managers or the owner can change members of ${space}`;
+  const verb = remove ? 'take' : 'give';
+  const needed = refused.includes('managers') ? 'the owner' : 'a manager or the owner';
+  return `you can ${verb} only ${mayGive.join(', ')} in ${space} — ${refused.join(', ')} needs ${needed}`;
+};
+
+/** Pure: the notification the member gets. */
+export const memberNotice = (remove: boolean, roles: SpaceRole[], title: string, space: string, who: string) => (remove
+  ? { title: `Your ${roles[0]} role in ${title} was removed`, description: `By ${who}.`, link: '/' }
+  : { title: `You were added to ${title}`, description: `As ${roles.join(' + ')}, by ${who}. Start with the space's Startup Guide.`, link: `/catalog/default/system/${space}/startup-guide` });
+
 /** Pure: a plausible e-mail address — one @, no spaces, a dot inside the domain (string checks: no backtracking regex). */
 export function isEmail(v: string): boolean {
   const parts = v.split('@');
@@ -605,12 +628,16 @@ export const everestoInsightsPlugin = createBackendPlugin({
           }
           return false;
         };
+        /** Apply access for THIS space right away (GitHub teams, repo permissions, ArgoCD, SonarQube) — no separate "Apply". */
+        const applySpaceAccess = async (space: string, out: { done: string[]; warn: string[] }) => {
+          const acc = await runAccessSync(false, space).catch(e => ({ actions: [] as string[], warnings: [`access sync failed: ${e}`] }));
+          out.done.push(...(acc.actions.length ? acc.actions.map(a => `access: ${a}`) : ['access: GitHub, ArgoCD and SonarQube already match']));
+          out.warn.push(...acc.warnings);
+        };
         const memberChange = async (req: express.Request, res: express.Response, remove: boolean) => {
           const { space } = req.params;
-          // add: one or several roles at once (body.roles) · remove: one role (body.role)
-          const roles = [...new Set((Array.isArray(req.body?.roles) && !remove ? req.body.roles : [req.body?.role]) as SpaceRole[])];
-          const login = str(req.body?.username).replace(/^@/, '');
-          if (!/^[a-z0-9-]{1,63}$/.test(space) || !roles.length || !roles.every(r => SPACE_ROLES.includes(r)) || !/^[A-Za-z0-9-]{1,39}$/.test(login)) {
+          const { roles, login } = memberRequest(req.body, remove);
+          if (!validMemberRequest(space, roles, login)) {
             res.status(400).json({ error: 'invalid space, role or GitHub username' });
             return;
           }
@@ -621,14 +648,7 @@ export const everestoInsightsPlugin = createBackendPlugin({
             if (!sys) { res.status(404).json({ error: `space ${space} not found` }); return; }
             const mayGive = givableRoles(refs, space, specText(sys.spec?.domain));
             const refused = roles.filter(r => !mayGive.includes(r));
-            if (refused.length) {
-              const verb = remove ? 'take' : 'give';
-              const needed = refused.includes('managers') ? 'the owner' : 'a manager or the owner';
-              res.status(403).json({ error: mayGive.length
-                ? `you can ${verb} only ${mayGive.join(', ')} in ${space} — ${refused.join(', ')} needs ${needed}`
-                : `only maintainers, managers or the owner can change members of ${space}` });
-              return;
-            }
+            if (refused.length) { res.status(403).json({ error: refusal(refused, mayGive, space, remove) }); return; }
             const email = str(req.body?.email) || undefined;
             if (email && !isEmail(email)) { res.status(400).json({ error: 'invalid email' }); return; }
             const out = remove
@@ -641,18 +661,10 @@ export const everestoInsightsPlugin = createBackendPlugin({
             // Apply access for THIS space right away (GitHub teams, repo permissions, ArgoCD, SonarQube) — no separate
             // "Apply" needed. Only once the catalog shows the change: a sync on stale data would undo it.
             const user = (out as any).user ?? login.toLowerCase();
-            const visible = await waitForCatalog(credentials, space, roles, user, !remove);
-            if (visible) {
-              const acc = await runAccessSync(false, space).catch(e => ({ actions: [] as string[], warnings: [`access sync failed: ${e}`] }));
-              out.done.push(...(acc.actions.length ? acc.actions.map(a => `access: ${a}`) : ['access: GitHub, ArgoCD and SonarQube already match']));
-              out.warn.push(...acc.warnings);
-            } else {
-              out.warn.push('access (GitHub teams, ArgoCD, SonarQube) is applied by the automatic sync within 30 minutes — the catalog was not updated yet');
-            }
+            if (await waitForCatalog(credentials, space, roles, user, !remove)) await applySpaceAccess(space, out);
+            else out.warn.push('access (GitHub teams, ArgoCD, SonarQube) is applied by the automatic sync within 30 minutes — the catalog was not updated yet');
             logger.info(`members of ${space} (${roles.join(',')}) ${remove ? '-' : '+'} ${login} by ${who}: ${out.done.join(', ')}`);
-            notify([`user:default/${login.toLowerCase()}`], remove
-              ? { title: `Your ${roles[0]} role in ${sys.metadata.title ?? space} was removed`, description: `By ${who}.`, link: '/' }
-              : { title: `You were added to ${sys.metadata.title ?? space}`, description: `As ${roles.join(' + ')}, by ${who}. Start with the space's Startup Guide.`, link: `/catalog/default/system/${space}/startup-guide` }, who);
+            notify([`user:default/${login.toLowerCase()}`], memberNotice(remove, roles, sys.metadata.title ?? space, space, who), who);
             res.json(out);
           } catch (e) { fail(res, e); }
         };
