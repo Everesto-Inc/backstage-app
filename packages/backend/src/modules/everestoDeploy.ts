@@ -32,6 +32,7 @@ import { argoApp } from './everestoK8s';
 import { OWNER, PROTECTED_SYSTEMS, allowed, isProtected, appInfo, commit, readFile } from './everestoManage';
 import { REDIS_SECRET_NAMES, redisConfigured, redisProvision, redisRemove } from './everestoRedis';
 import { missingRequired, readEnvTemplate } from './everestoEnvTemplate';
+import { appDashboard } from './everestoGrafana';
 
 // public API of the deployment modules (callers import from here)
 export { NS_KEY, devHost, ns } from './everestoManifests';
@@ -119,6 +120,8 @@ export async function createDeployment(config: Config, repo: string, d: Deployme
     { path: 'argocd/secret-stores.yaml', content: `${header('secret-stores.yaml', gitops, `# needs secret infisical-${repo}-auth in namespace external-secrets\n`)}${secretStore(repo, project, 'dev', inf.projectSlug, inf.url, nsKey)}` },
     { path: 'deployment.json', content: `${JSON.stringify({ nsKey, port: d.port, memoryMi: d.memoryMi, replicas: d.replicas, healthPath: d.healthPath, publicUrl: d.publicUrl !== false, redis: !!d.redis, config: d.config, secrets: d.secrets.map(s => s.name) }, null, 2)}\n` },
     { path: 'docs/index.md', content: runbook(repo, project, false, nsKey) },
+    // Grafana dashboard as code: the access sync imports it into org <space> (edit it here, not in Grafana)
+    ...(d.grafana !== false ? [{ path: 'grafana/dashboard.json', content: `${JSON.stringify(appDashboard(repo, nsKey), null, 2)}\n` }] : []),
     { path: 'mkdocs.yml', content: mkdocs(repo) },
     { path: 'README.md', content: `# ${gitops}\n\nRunbook: docs/index.md (Tech Docs tab in Backstage).\n\nCD of [${repo}](https://github.com/${OWNER}/${repo}) (project **${project}**), managed by Backstage.\n\n- **dev** (\`apps/dev\`, ns \`${ns(project, 'dev')}\`): Backstage "Deploy" sets the image tag → Sync in ArgoCD.\n- **prod** (\`apps/prod\`, ns \`${ns(project, 'prod')}\`): created by the first "Promote to prod" (PR) → Sync in ArgoCD.\n- Secrets: Infisical project \`${inf.project}\` (dev / prod), via ESO. Never in this repo.\n` },
   ]);
@@ -130,6 +133,7 @@ export async function createDeployment(config: Config, repo: string, d: Deployme
     content: `${info.trimEnd()}\n---\napiVersion: backstage.io/v1alpha1\nkind: Resource\nmetadata:\n  name: ${gitops}\n  description: CD of ${repo} — ArgoCD dev-${repo} (manual sync), prod via Promote\n  annotations:\n    github.com/project-slug: ${OWNER}/${gitops}\n    argocd/app-name: dev-${repo}\n    everesto.live/namespace: ${nsKey}\n${d.publicUrl !== false ? `    everesto.live/url-dev: https://${devHost(repo)}\n` : ''}${redis ? `    everesto.live/redis: ${redis.user}\n` : ''}    backstage.io/techdocs-ref: url:https://github.com/${OWNER}/${gitops}/tree/main\nspec:\n  type: gitops\n  owner: ${project}\n  system: ${project}\n  dependsOn: [component:default/${repo}]\n`,
   }]);
   done.push('catalog entry (CD card on the Pipelines page)');
+  if (d.grafana !== false) done.push(`Grafana dashboard ${gitops}/grafana/dashboard.json — imported into Grafana org ${project} by the next access sync (≤ 30 min)`);
 
   // 4. ArgoCD objects via git (app-of-apps): login (ESO), secret store, Application <repo>-dev — no kubectl per app
   const esoSlug = await rotateEsoLogin(config, repo, who);

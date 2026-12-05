@@ -273,7 +273,13 @@ Org data lives in the private repo `Everesto-Inc/everesto-catalog` (sibling fold
   `apps/prod`, ns `<project>-prod`, the prod secrets in Infisical and `argocd/argocd-prod.yaml`.
 - **Delete deployment** (owners): deletes `<app>-gitops`, catalog Resource, Infisical project `<app>-gitops` + identity `eso-<app>`. Kept: ghcr.io images only (the kubectl command also removes the apps, both stores and `infisical-<app>-auth`). Delete application does the same for its deployment.
 - Backstage has **no cluster access** — it returns kubectl commands. Tenant pods need node label
-  `everesto.live/pool=tenants`. CD tool: ArgoCD only (no Ansible). Grafana: placeholder.
+  `everesto.live/pool=tenants`. CD tool: ArgoCD only (no Ansible).
+- **Grafana** (decided 2026-12-05): one Grafana **org per DevOps Space** (org 1 = platform). Its Prometheus datasource
+  goes through `prom-label-proxy` (tools VM, Ansible 04) with the space's namespaces (from its tenant files) → a space
+  never sees another space's metrics. Dashboards as code: `<app>-gitops/grafana/*.json` (Create deployment writes
+  `dashboard.json`; existing apps: Monitoring tab → Add dashboard), imported by the access sync — edits in Grafana are
+  overwritten. Roles: owner Admin · managers/maintainers Editor · developers/viewers Viewer. Backstage = Grafana server
+  admin `backstage-bot` (GRAFANA_PASSWORD). No pod logs yet (not shipped to Loki).
 - Backstage ↔ Infisical: identity `backstage-platform` (org Admin), keys INFISICAL_CLIENT_ID / _SECRET / _ORG_ID.
 - **`.env.example` tags** (decided 2026-11-25): `# config` → Create deployment's Config (plain env in
   `apps/<env>/deployment.yaml`, pre-filled with the value) · `# secret` or no tag → Infisical · `, optional` → may stay
@@ -296,7 +302,8 @@ Org data lives in the private repo `Everesto-Inc/everesto-catalog` (sibling fold
   `sudo kubectl apply -f` it on the control-plane — else `platform-tenants` fails with "synchronization tasks are not valid".
 - **Hand-edited deployments** (until "Import deployment"): `agency-backend` (6 services, control-plane, 3 GiB). Don't use
   Backstage Deploy / Promote / Delete on it — they assume one image and would reset the tenant file to 1536 Mi.
-- **Access sync** every 30 min: GitHub teams/rulesets/CODEOWNERS, ArgoCD roles, SonarQube groups + private projects.
+- **Access sync** every 30 min: GitHub teams/rulesets/CODEOWNERS, ArgoCD roles, SonarQube groups + private projects
+  (+ Browse for the Backstage bot), Grafana space orgs (datasource namespaces, members, dashboards).
 
 ## Code map (packages/backend/src/modules)
 
@@ -307,7 +314,7 @@ Org data lives in the private repo `Everesto-Inc/everesto-catalog` (sibling fold
 | `everestoDeploy.ts` | CD flows: create / deploy / promote / delete, secrets |
 | `everestoManifests.ts` · `everestoRunbook.ts` · `everestoTenants.ts` · `everestoInfisical.ts` | pure YAML · runbook · platform tenant files · Infisical client |
 | `everestoStatus.ts` | status chain (plain-language "what is next") |
-| `everestoAccess.ts` · `everestoSonarAccess.ts` | access sync (GitHub, ArgoCD, SonarQube) |
+| `everestoAccess.ts` · `everestoSonarAccess.ts` · `everestoGrafana.ts` | access sync (GitHub, ArgoCD, SonarQube, Grafana orgs + dashboards from git) |
 | `everestoMembers.ts` · `everestoSpaces.ts` · `everestoRegistry.ts` · `everestoCatalogGuard.ts` | members · create space · app registry · catalog guard |
 | `everestoManage.ts` · `everestoActions.ts` · `everestoYaml.ts` · `everestoCommon.ts` | app tools/delete · template actions + GitHub/Sonar clients · YAML parser helpers · shared helpers |
 

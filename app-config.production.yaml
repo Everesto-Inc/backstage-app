@@ -28,6 +28,10 @@ backend:
       - "'self'"
       - 'data:'   # quoted — bare `data:` is parsed as a YAML key, not a string
       - https://avatars.githubusercontent.com
+    # Monitoring tab embeds the app's Grafana dashboard (kiosk mode)
+    frame-src:
+      - "'self'"
+      - https://grafana.everesto.live
   # External PostgreSQL — host + password come from Infisical (via ESO).
   database:
     client: pg
@@ -101,6 +105,14 @@ integrations:
 sonarqube:
   baseUrl: https://sonar.everesto.live
   apiKey: ${SONARQUBE_TOKEN}
+
+# Grafana on the tools node (public: grafana.everesto.live). Access sync: one org per DevOps Space, its members,
+# dashboards from <app>-gitops/grafana/. User backstage-bot = Grafana SERVER admin (creating orgs needs it; service
+# account tokens are org-scoped). Password: Infisical GRAFANA_PASSWORD → ESO. Unset → the Grafana part is skipped.
+grafana:
+  baseUrl: https://grafana.everesto.live
+  username: backstage-bot
+  password: ${GRAFANA_PASSWORD}
 
 catalog:
   locations:

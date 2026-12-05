@@ -7,6 +7,7 @@ import { ToolLogo } from './ToolLogo';
 import { RealCiTab, RealCodeTab, RealImageTab, RealQualityTab } from '../space/RealMetrics';
 import { SecretsTab } from '../space/SecretsTab';
 import { ClusterTab } from '../space/ClusterTab';
+import { GrafanaTab } from '../space/GrafanaTab';
 
 /** One tab per tool on an application page (CI, Code, Image, Quality, CD, Secrets …) — live data only. */
 
@@ -19,7 +20,7 @@ const NotAdded = ({ tool }: { tool: Tool }) => (
   </InfoCard>
 );
 
-/** A tool that is set up for the app but has no Backstage view yet (e.g. Grafana). */
+/** A tool that is set up for the app but has no Backstage view yet. */
 const NoLiveView = ({ tool }: { tool: Tool }) => (
   <Box display="flex" alignItems="center" p={2} borderRadius={12} style={{ gap: 10, border: '1px dashed rgba(128,128,128,0.4)' }}>
     <LinkIcon color="disabled" />
@@ -35,6 +36,7 @@ export const makeToolTab = (toolId: string) => () => {
   // deployment (Resource <app>-gitops): Infisical always on; Ansible excluded while ArgoCD deploys
   if (entity.kind === 'Resource' && toolId === 'secrets') return <SecretsTab entity={entity} />;
   if (entity.kind === 'Resource' && toolId === 'cd') return <ClusterTab entity={entity} />;
+  if (entity.kind === 'Resource' && toolId === 'monitoring') return <GrafanaTab entity={entity} />;
   if (entity.kind === 'Resource' && toolId === 'config') {
     return <Typography variant="body2" color="textSecondary">Ansible is not used — ArgoCD deploys this app (one deployment tool per app).</Typography>;
   }

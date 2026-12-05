@@ -19,11 +19,12 @@ import Router from 'express-promise-router';
 import express from 'express';
 import { catalogServiceRef } from '@backstage/plugin-catalog-node';
 import { notificationService } from '@backstage/plugin-notifications-node';
-import { ROLE, ToolChange, allowed, appInfo, deleteApp, readFile, setTools } from './everestoManage';
+import { ROLE, ToolChange, allowed, appInfo, commit, deleteApp, readFile, setTools } from './everestoManage';
 import { builds, createDeployment, deleteDeployment, deploy, devHost, newEsoLogin, nsKeyOf, promote, secretDelete, secretSet, secretsList, setupCommands } from './everestoDeploy';
 import { configList, configSet } from './everestoConfigEnv';
 import { gh, githubToken } from './everestoActions';
 import { syncSonarAccess } from './everestoSonarAccess';
+import { appDashboard, dashboardLink, syncGrafana } from './everestoGrafana';
 import { readRegistry } from './everestoRegistry';
 import { collectFacts, levelOf, scoreChecks } from './everestoScorecard';
 import { pipelineInsights } from './everestoPipeline';
@@ -185,6 +186,7 @@ export const everestoInsightsPlugin = createBackendPlugin({
             nsKey: str(b.nsKey).toLowerCase() || undefined,
             publicUrl: b.publicUrl !== false,
             redis: b.redis === true,
+            grafana: b.grafana !== false,
           };
           try {
             const { refs, who } = await caller(req);
@@ -460,7 +462,14 @@ export const everestoInsightsPlugin = createBackendPlugin({
           // SonarQube follows the same roles (its own failure never blocks the GitHub part)
           const sonar = await syncSonarAccess(config, only ? spaces.filter(s => s.name === only) : spaces, dryRun, owners)
             .catch(e => ({ actions: [], warnings: [`SonarQube sync failed: ${e}`] }));
-          return { ...github, actions: [...github.actions, ...sonar.actions], warnings: [...github.warnings, ...sonar.warnings] };
+          // Grafana: one org per space, its members, dashboards from <app>-gitops/grafana/ (own failure never blocks)
+          const grafana = await syncGrafana(config, await githubToken(config, OWNER), only ? spaces.filter(s => s.name === only) : spaces, dryRun, owners)
+            .catch(e => ({ actions: [], warnings: [`Grafana sync failed: ${e}`] }));
+          return {
+            ...github,
+            actions: [...github.actions, ...sonar.actions, ...grafana.actions],
+            warnings: [...github.warnings, ...sonar.warnings, ...grafana.warnings],
+          };
         };
         const remember = (trigger: SyncRun['trigger'], out: { dryRun: boolean; actions: string[]; warnings: string[] }) => {
           if (!out.dryRun) lastFullRun = { at: new Date().toISOString(), trigger, ...out };
@@ -484,6 +493,37 @@ export const everestoInsightsPlugin = createBackendPlugin({
             res.json(out);
           } catch (e) { fail(res, e); }
         });
+        // ---- Grafana: where the app's dashboard is (Monitoring tab) + add one to an existing deployment ----
+        router.get('/apps/:repo/grafana', async (req, res) => {
+          const { repo } = req.params;
+          if (!validRepo(repo)) { res.status(400).json({ error: 'invalid repo name' }); return; }
+          try {
+            const project = await member(req, repo);
+            res.json(await dashboardLink(config, await githubToken(config, OWNER), project, repo));
+          } catch (e) { fail(res, e); }
+        });
+        router.post('/apps/:repo/grafana', async (req, res) => {
+          const { repo } = req.params;
+          if (!validRepo(repo)) { res.status(400).json({ error: 'invalid repo name' }); return; }
+          try {
+            const { refs, who } = await caller(req);
+            const token = await githubToken(config, OWNER);
+            const { project } = await appInfo(token, repo);
+            if (!allowed(refs, project, [...ROLE.CREATE])) { res.status(403).json({ error: `only maintainers/managers of ${project} can add dashboards` }); return; }
+            const gitops = `${repo}-gitops`;
+            if (!(await readFile(token, gitops, 'deployment.json'))) { res.status(404).json({ error: `${repo} has no deployment (${gitops})` }); return; }
+            if (await readFile(token, gitops, 'grafana/dashboard.json')) { res.status(409).json({ error: `${gitops}/grafana/dashboard.json already exists` }); return; }
+            const nsKey = await nsKeyOf(token, repo, project);
+            await commit(token, gitops, `Grafana: default dashboard (Backstage, by ${who})`, [
+              { path: 'grafana/dashboard.json', content: `${JSON.stringify(appDashboard(repo, nsKey), null, 2)}\n` },
+            ]);
+            // import right away (this space only) instead of waiting for the 30-min sync
+            await runAccessSync(false, project).catch(e => logger.warn(`grafana import after add (${repo}): ${e}`));
+            logger.info(`grafana dashboard for ${repo} added by ${who}`);
+            res.json(await dashboardLink(config, token, project, repo));
+          } catch (e) { fail(res, e); }
+        });
+
         if (config.getOptionalBoolean('everesto.accessSync.enabled')) {
           await scheduler.scheduleTask({
             id: 'everesto-access-sync',

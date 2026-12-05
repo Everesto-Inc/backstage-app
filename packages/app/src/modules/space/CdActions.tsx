@@ -168,7 +168,7 @@ export const RunBuild = ({ repo, project }: { repo: string; project: string }) =
 
 /**
  * Edit deployment — same pattern as Edit pipeline: the tools (fixed rules) + Delete (owners, typed confirmation).
- * ArgoCD deploys (Ansible excluded while ArgoCD is active), Infisical always on, Grafana later.
+ * ArgoCD deploys (Ansible excluded while ArgoCD is active), Infisical always on, Grafana = dashboard file in the gitops repo.
  */
 export const EditDeploymentDialog = ({ repo, project, hasProd, onClose, onDeleted }: {
   repo: string; project: string; hasProd: boolean; onClose: () => void; onDeleted?: () => void;
@@ -194,7 +194,7 @@ export const EditDeploymentDialog = ({ repo, project, hasProd, onClose, onDelete
     ['ArgoCD', `active — dev-${repo}${hasProd ? ` / prod-${repo}` : ''}, manual sync`, true],
     ['Ansible', 'not used — excluded while ArgoCD deploys this app', false],
     ['Infisical', `always on — the app's Infisical project (${project}-${repo}-gitops; older apps: ${gitops}) → Secret ${repo} in the cluster`, true],
-    ['Grafana', 'coming later', false],
+    ['Grafana', `dashboard as code — ${gitops}/grafana/*.json → Grafana org ${project} (Monitoring tab; no file yet → Add dashboard there)`, true],
   ];
   const del = async () => {
     setBusy(true);

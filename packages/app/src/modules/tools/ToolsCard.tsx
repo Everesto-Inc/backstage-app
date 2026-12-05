@@ -57,7 +57,7 @@ type Action = { tool: Tool; kind: 'add' | 'remove' };
 
 /**
  * CD (Resource <app>-gitops) — real mode. Rules: ArgoCD is the deployment tool (Ansible excluded while ArgoCD is
- * active, and vice versa), Infisical is always on, Grafana comes later. No per-tool remove: the deployment as a
+ * active, and vice versa), Infisical is always on, Grafana = dashboard file in the gitops repo. No per-tool remove: the deployment as a
  * whole is deleted (owners) via "Delete deployment".
  */
 const CdToolsCard = () => {
