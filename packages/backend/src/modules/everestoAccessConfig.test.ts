@@ -1,6 +1,6 @@
 /** GitHub access sync (apply), reading spaces from the catalog, and the Config tab (plain env in git). */
 import { ConfigReader } from '@backstage/config';
-import { fakeNet, ghCommitRoutes, ghFile } from './everestoFakeNet.test';
+import { fakeNet, ghCommitRoutes, ghFile } from '../testUtils/fakeNet';
 import { readSpaces, syncGithubAccess, type Space } from './everestoAccess';
 import { configList, configSet } from './everestoConfigEnv';
 import * as manage from './everestoManage';

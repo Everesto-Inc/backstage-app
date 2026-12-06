@@ -1,6 +1,6 @@
 /** Members (catalog commit + GitHub teams / invitation) and the pipeline card data (GitHub, SonarQube, gitops). */
 import { ConfigReader } from '@backstage/config';
-import { fakeNet } from './everestoFakeNet.test';
+import { fakeNet } from '../testUtils/fakeNet';
 import { addMember, removeMember } from './everestoMembers';
 import { pipelineInsights } from './everestoPipeline';
 import * as actions from './everestoActions';

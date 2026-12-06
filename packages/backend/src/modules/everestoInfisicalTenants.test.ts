@@ -1,5 +1,5 @@
 import { ConfigReader } from '@backstage/config';
-import { fakeNet, ghCommitRoutes, ghFile } from './everestoFakeNet.test';
+import { fakeNet, ghCommitRoutes, ghFile } from '../testUtils/fakeNet';
 import { findInfisicalProjectNamed, infisical, infisicalDelete, infisicalSetup } from './everestoInfisical';
 import { ensurePlatformEso, nsKeyFree, nsKeyOf, removeTenant, rotateEsoLogin, sizeOf, tenantYaml, writeTenant } from './everestoTenants';
 

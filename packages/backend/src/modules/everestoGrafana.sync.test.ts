@@ -1,5 +1,5 @@
 import { ConfigReader } from '@backstage/config';
-import { fakeNet, ghFile } from './everestoFakeNet.test';
+import { fakeNet, ghFile } from '../testUtils/fakeNet';
 import { contentTag, dashboardLink, deleteDashboard, orgIdOf, syncGrafana } from './everestoGrafana';
 import type { Space } from './everestoAccess';
 
@@ -128,6 +128,6 @@ describe('dashboardLink + deleteDashboard', () => {
       'removed agency-backend-gitops/grafana/dashboard.json', 'removed dashboard app-agency from Grafana org orchid']);
     expect(commitFn).toHaveBeenCalledWith('agency-backend-gitops', 'Grafana: delete grafana/dashboard.json', [{ path: 'grafana/dashboard.json', content: null }]);
     fakeNet([{ url: 'grafana.test/api/orgs/name/orchid', body: { id: 7 } }, { method: 'DELETE', url: 'dashboards/uid/', status: 500 }, ...files]);
-    expect((await deleteDashboard(config, 'tok', 'orchid', 'agency-backend', 'grafana/z.json', commitFn)).done[1]).toMatch(/could not remove app-agency-backend \(HTTP 500\)/);
+    expect((await deleteDashboard(config, 'tok', 'orchid', 'agency-backend', 'grafana/z.json', commitFn)).done?.[1]).toMatch(/could not remove app-agency-backend \(HTTP 500\)/);
   });
 });

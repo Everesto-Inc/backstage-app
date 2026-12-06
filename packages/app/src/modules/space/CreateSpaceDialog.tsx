@@ -26,7 +26,11 @@ export const CreateSpaceDialog = ({ entity, entityTitle, open, onClose, onCreate
     (open ? api('GET', `/entities/${encodeURIComponent(entity)}/spaces/suggest`) : { canCreate: false, free: [] }), [open, entity]);
 
   const free = useMemo(() => sugg.value?.free ?? [], [sugg.value]);
-  const shown = useMemo(() => free.slice((page * 12) % Math.max(free.length, 1)).concat(free).slice(0, 12), [free, page]);
+  // 12 suggestions, rotating with "more…" — each name once (fewer than 12 free = all of them, no repeats)
+  const shown = useMemo(() => {
+    const start = (page * 12) % Math.max(free.length, 1);
+    return [...free.slice(start), ...free.slice(0, start)].slice(0, 12);
+  }, [free, page]);
   const formatProblem = name && !NAME.test(name) ? 'Use 2–24 characters: lowercase letters, digits and "-", starting with a letter.' : undefined;
   const takenHint = name && NAME.test(name) && free.length > 0 && !free.includes(name) ? 'Not in the suggestions — fine if it is your own name; it is checked when you create.' : undefined;
 

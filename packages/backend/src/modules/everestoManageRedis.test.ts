@@ -1,14 +1,13 @@
 /** Application tools (Edit pipeline) + delete application, and the Redis client (against a tiny local RESP server). */
 import { createServer, Server } from 'node:net';
 import { ConfigReader } from '@backstage/config';
-import { fakeNet, ghCommitRoutes, ghFile } from './everestoFakeNet.test';
+import { fakeNet, ghCommitRoutes, ghFile } from '../testUtils/fakeNet';
 import { appInfo, deleteApp, setTools } from './everestoManage';
 import { ciYml } from './everestoLoop';
 import { redisProvision, redisRemove, redisRun } from './everestoRedis';
 import * as actions from './everestoActions';
 import * as registry from './everestoRegistry';
 import * as tenants from './everestoTenants';
-import * as inf from './everestoInfisical';
 
 function mockLazy(path: string, overrides: Record<string, unknown>) {
   return new Proxy({}, { get: (_t, k: string) => (k in overrides ? overrides[k] : jest.requireActual(path)[k]) });

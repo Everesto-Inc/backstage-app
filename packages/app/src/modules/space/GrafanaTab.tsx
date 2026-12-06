@@ -38,7 +38,7 @@ const useDashboards = (repo: string) => {
   return {
     ...state,
     busy,
-    error,
+    error: error ?? state.error?.message, // an add/delete error, else the load error (was hidden before)
     add: () => act('add', () => api('POST', `/apps/${encodeURIComponent(repo)}/grafana`)),
     remove: (path: string) => act(path, () => api('POST', `/apps/${encodeURIComponent(repo)}/grafana/delete`, { path })),
   };

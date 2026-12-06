@@ -1,5 +1,5 @@
 import { ConfigReader } from '@backstage/config';
-import { fakeNet } from './everestoFakeNet.test';
+import { fakeNet } from '../testUtils/fakeNet';
 import { syncSonarAccess, syncSonarTokens } from './everestoSonarAccess';
 import * as actions from './everestoActions';
 import type { Space } from './everestoAccess';

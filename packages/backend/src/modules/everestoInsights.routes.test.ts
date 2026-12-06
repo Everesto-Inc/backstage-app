@@ -56,16 +56,15 @@ jest.mock('./everestoEnvTemplate', () => ({ envTemplate: jest.fn() }));
 jest.mock('./everestoTopics', () => ({ syncPlatformTopics: jest.fn() }));
 
 const m = <T extends (...a: any[]) => any>(f: T) => f as unknown as jest.Mock;
-const ok = (v: unknown) => jest.fn(async () => v);
 
 // who is calling: set per test (refs = the groups the user owns)
 let refs: string[] = [];
 const ME = 'user:default/jacer7';
-const OWNER = ['group:default/platform-team'];
+const OWNER_REFS = ['group:default/platform-team'];
 const MANAGER = ['group:default/orchid-managers'];
 const DEV = ['group:default/orchid-developers'];
 
-const group = (name: string, members: string[]) => ({ apiVersion: 'backstage.io/v1alpha1', kind: 'Group', metadata: { name }, spec: { type: 'role', children: [], members } });
+const group = (name: string, people: string[]) => ({ apiVersion: 'backstage.io/v1alpha1', kind: 'Group', metadata: { name }, spec: { type: 'role', children: [], members: people } });
 const entities: any[] = [
   { apiVersion: 'backstage.io/v1alpha1', kind: 'System', metadata: { name: 'orchid', title: 'Orchid', labels: { 'everesto.live/level': 'space' } }, spec: { owner: 'orchid', domain: 'blackbuck' } },
   { apiVersion: 'backstage.io/v1alpha1', kind: 'Domain', metadata: { name: 'blackbuck' }, spec: { owner: 'platform-team' } },
@@ -98,7 +97,7 @@ afterAll(async () => backend?.stop());
 
 beforeEach(() => {
   jest.clearAllMocks();
-  refs = [ME, ...OWNER];
+  refs = [ME, ...OWNER_REFS];
   m(registry.readRegistry).mockResolvedValue({ 'agency-backend': 'orchid', 'python-backend': 'orchid' });
   m(manage.appInfo).mockResolvedValue({ project: 'orchid', info: {} });
   m(access.readSpaces).mockResolvedValue([{ name: 'orchid' }]);
@@ -139,7 +138,7 @@ describe('application: tools, delete, build', () => {
   it('passes only known switches to setTools and needs a signed-in user', async () => {
     m(manage.setTools).mockResolvedValue({ done: ['add lint'] });
     expect((await call('POST', '/apps/agency-backend/tools', { lint: true, trivy: 'report', bogus: 1, semgrep: 'yes' })).body).toEqual({ done: ['add lint'] });
-    expect(m(manage.setTools)).toHaveBeenCalledWith(expect.anything(), 'agency-backend', { lint: true, trivy: 'report' }, expect.arrayContaining(OWNER), 'jacer7');
+    expect(m(manage.setTools)).toHaveBeenCalledWith(expect.anything(), 'agency-backend', { lint: true, trivy: 'report' }, expect.arrayContaining(OWNER_REFS), 'jacer7');
     expect((await call('POST', '/apps/BAD/tools', {})).status).toBe(400);
   });
   it('maps a service error to its status', async () => {
@@ -335,7 +334,7 @@ describe('scorecards + home page', () => {
     expect((await call('GET', '/spaces/Bad!/scorecard')).status).toBe(400);
   });
   it('my spaces: owner sees every space with a summary', async () => {
-    refs = [ME, ...OWNER, ...MANAGER];
+    refs = [ME, ...OWNER_REFS, ...MANAGER];
     const r = await call('GET', '/me/spaces');
     expect(r.body.owner).toBe(true);
     expect(r.body.spaces[0]).toMatchObject({ space: 'orchid', title: 'Orchid', entity: 'blackbuck', roles: ['owner', 'managers'], apps: 2 });
@@ -356,7 +355,7 @@ describe('access sync', () => {
     refs = [ME, ...MANAGER];
     expect((await call('GET', '/access/status')).status).toBe(403);
     expect((await call('POST', '/access/sync')).status).toBe(403);
-    refs = [ME, ...OWNER];
+    refs = [ME, ...OWNER_REFS];
     const dry = await call('POST', '/access/sync');
     expect(dry.body.actions).toEqual(['gh: team', 'sonar: group', 'topics']);
     expect((await call('GET', '/access/status')).body.lastRun).toBeNull();
@@ -408,7 +407,7 @@ describe('members', () => {
     expect((await call('POST', '/spaces/lotus/members', { roles: ['developers'], username: 'newbie' })).status).toBe(404);
     refs = [ME, ...DEV];
     expect((await call('POST', '/spaces/orchid/members', { roles: ['developers'], username: 'newbie' })).status).toBe(403);
-    refs = [ME, ...OWNER];
+    refs = [ME, ...OWNER_REFS];
     expect((await call('POST', '/spaces/orchid/members', { roles: ['developers'], username: 'newbie', email: 'not-an-email' })).status).toBe(400);
     m(members.addMember).mockResolvedValue({ done: ['added'], warn: [], user: 'newbie' });
     const r = await call('POST', '/spaces/orchid/members', { roles: ['developers'], username: '@newbie', email: 'n@x.io', displayName: 'New' });
@@ -446,7 +445,7 @@ describe('import + spaces', () => {
     expect((await call('POST', '/entities/blackbuck/spaces', { name: 'lotus' })).status).toBe(403);
     refs = [ME, 'group:default/blackbuck-admins'];
     expect((await call('POST', '/entities/okapi/spaces', { name: 'lotus' })).status).toBe(403);
-    refs = [ME, ...OWNER];
+    refs = [ME, ...OWNER_REFS];
     expect((await call('POST', '/entities/okapi/spaces', { name: 'lotus' })).status).toBe(404);
     m(spaces.createSpace).mockResolvedValue({ space: 'lotus' });
     expect((await call('POST', '/entities/blackbuck/spaces', { name: ' Lotus ', description: 'd' })).body).toEqual({ space: 'lotus' });
