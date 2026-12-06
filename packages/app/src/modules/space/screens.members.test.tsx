@@ -51,7 +51,7 @@ describe('Members page', () => {
     const invite = jest.fn(() => ({ done: ['user newbie created', 'access: would add newbie to team orchid-developers'], warn: ['already viewers'] }));
     mockBackend = { 'POST /spaces/orchid/members/remove': { done: ['boss removed from orchid-managers'], warn: [] }, 'POST /spaces/orchid/members': invite, 'GET /access/status': { lastRun: null, everyMinutes: 30 } };
     render(<ProjectMembers />);
-    expect(await screen.findByText('The Boss')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText('The Boss')).toBeInTheDocument());
     expect(screen.getByText('@boss · b@x.io')).toBeInTheDocument();
     expect(screen.getByText('@dev1 · no email')).toBeInTheDocument();
     expect(screen.getAllByText('Manager').length).toBeGreaterThan(1);
@@ -66,7 +66,7 @@ describe('Members page', () => {
     fireEvent.change(within(dialog).getAllByRole('textbox')[2], { target: { value: 'New Bie' } });
     fireEvent.click(within(dialog).getByRole('button', { name: /^Add/ }));
     await waitFor(() => expect(invite).toHaveBeenCalledWith({ username: 'newbie', roles: ['maintainers', 'developers'], email: 'n@x.io', displayName: 'New Bie' }));
-    expect(await screen.findByText('Access applied (GitHub, ArgoCD, SonarQube)')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText('Access applied (GitHub, ArgoCD, SonarQube)')).toBeInTheDocument());
     expect(screen.getByText('add newbie to team orchid-developers')).toBeInTheDocument();
     expect(screen.getByText(/⚠ already viewers/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
@@ -81,7 +81,7 @@ describe('Members page', () => {
   it('a developer sees the list, no invite button; errors are toasts', async () => {
     mockRefs = ['user:default/dev1', 'group:default/orchid-developers'];
     render(<ProjectMembers />);
-    expect(await screen.findByText('The Boss')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText('The Boss')).toBeInTheDocument());
     expect(screen.queryByRole('button', { name: 'Invite member' })).not.toBeInTheDocument();
   });
   it('a maintainer may only give developer / viewer; a failing invite is a toast', async () => {
@@ -99,7 +99,7 @@ describe('Members page', () => {
   it('catalog errors are shown', async () => {
     mockCatalog.getEntities.mockRejectedValueOnce(new Error('catalog down'));
     render(<ProjectMembers />);
-    expect(await screen.findByText('error: catalog down')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText('error: catalog down')).toBeInTheDocument());
   });
 });
 
@@ -111,21 +111,21 @@ describe('Access sync card (platform-team)', () => {
       'POST /access/sync?dryRun=0': { dryRun: false, actions: ['add a'], warnings: [] },
     };
     render(<ProjectMembers />);
-    expect(await screen.findByText(/1 change\(s\) applied/)).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText(/1 change\(s\) applied/)).toBeInTheDocument()); // the card loads the role first, then its status
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }));
-    expect(await screen.findByText('Preview — 4 difference(s), 1 warning(s) — nothing changed yet')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText('Preview — 4 difference(s), 1 warning(s) — nothing changed yet')).toBeInTheDocument());
     fireEvent.click(screen.getByText('Grafana'));
     expect(screen.getByText('orchid: add a as Viewer')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Apply 4 differences' }));
     await waitFor(() => expect(mockToast.post).toHaveBeenCalledWith(expect.objectContaining({ title: 'Synced — 1 change(s) applied' })));
-    expect(await screen.findByText('Synced — 1 change(s) applied, 0 warning(s)')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText('Synced — 1 change(s) applied, 0 warning(s)')).toBeInTheDocument());
   });
   it('nothing to do / never ran / failures', async () => {
     mockBackend = { 'GET /access/status': { everyMinutes: null, lastRun: null }, 'POST /access/sync?dryRun=1': { dryRun: true, actions: [], warnings: [] }, 'POST /access/sync?dryRun=0': new Error('GitHub down') };
     render(<ProjectMembers />);
-    expect(await screen.findByText('No sync since Backstage started.')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText('No sync since Backstage started.')).toBeInTheDocument()); // see above: it re-renders while loading
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }));
-    expect(await screen.findByText('✓ Everything matches Backstage')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText('✓ Everything matches Backstage')).toBeInTheDocument());
     fireEvent.click(screen.getByRole('button', { name: 'Sync now' }));
     await waitFor(() => expect(mockToast.post).toHaveBeenCalledWith({ title: 'Sync failed: GitHub down', status: 'danger' }));
   });

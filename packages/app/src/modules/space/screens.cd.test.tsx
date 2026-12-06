@@ -83,7 +83,7 @@ describe('status chain', () => {
   it('shows each step with its fix; a maintainer can renew cluster access', async () => {
     mockBackend = { 'GET /apps/app/status': { envs: [{ env: 'dev', namespace: 'dev-app', steps }, { env: 'prod', namespace: 'prod-app', steps: [{ id: 'git', title: 'g', state: 'off', detail: '' }] }] }, 'POST /apps/app/deployment/eso-login': {} };
     render(<StatusChain entity={entity('app-gitops')} />);
-    expect(await screen.findByText('dev · dev-app')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText('dev · dev-app')).toBeInTheDocument());
     expect(screen.queryByText('prod · prod-app')).not.toBeInTheDocument(); // no prod yet
     expect(screen.getByRole('link', { name: 'Open in ArgoCD' })).toHaveAttribute('href', 'https://argocd/x');
     expect(screen.getByRole('link', { name: 'Open Secrets' })).toHaveAttribute('href', '/catalog/default/resource/app-gitops/secrets');
@@ -99,10 +99,10 @@ describe('status chain', () => {
     mockRole = { ...mockRole, maintainer: false };
     mockBackend = { 'GET /apps/app/status': { envs: [{ env: 'dev', namespace: 'dev-app', steps }] } };
     render(<StatusChain entity={entity('app-gitops')} />);
-    expect(await screen.findByText('Ask a maintainer of orchid.')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText('Ask a maintainer of orchid.')).toBeInTheDocument());
     mockBackend = { 'GET /apps/x/status': new Error('cluster down') };
     render(<StatusChain entity={entity('x-gitops')} />);
-    expect(await screen.findByText('Status not available: cluster down')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText('Status not available: cluster down')).toBeInTheDocument());
   });
 });
 
@@ -111,7 +111,7 @@ describe('Config panel', () => {
     const saved = jest.fn(() => ({ changed: true, argocdApp: 'dev-app' }));
     mockBackend = { 'GET /apps/app/config?env=dev': { env: 'dev', vars: [{ name: 'MODE', value: 'a' }], editable: true, canEdit: true }, 'POST /apps/app/config': saved };
     render(<ConfigPanel repo="app" env="dev" />);
-    expect(await screen.findByDisplayValue('MODE')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByDisplayValue('MODE')).toBeInTheDocument());
     fireEvent.click(screen.getByRole('button', { name: 'Add' }));
     const names = screen.getAllByPlaceholderText('NAME');
     fireEvent.change(names[1], { target: { value: 'new-var' } });
@@ -122,12 +122,12 @@ describe('Config panel', () => {
     fireEvent.click(screen.getAllByRole('button', { name: 'Remove NEW_VAR' })[0]);
     fireEvent.click(screen.getByRole('button', { name: /Save dev config/ }));
     await waitFor(() => expect(saved).toHaveBeenCalledWith({ env: 'dev', vars: [{ name: 'NEW_VAR', value: 'x' }] }));
-    expect(await screen.findByText(/Committed — now Sync dev-app/)).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText(/Committed — now Sync dev-app/)).toBeInTheDocument());
   });
   it('prod warning, reset, save errors, read-only reasons', async () => {
     mockBackend = { 'GET /apps/app/config?env=prod': { env: 'prod', vars: [], editable: true, canEdit: true }, 'POST /apps/app/config': new Error('only managers') };
     render(<ConfigPanel repo="app" env="prod" />);
-    expect(await screen.findByText('No config in prod.')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText('No config in prod.')).toBeInTheDocument());
     fireEvent.click(screen.getByRole('button', { name: 'Add' }));
     fireEvent.change(screen.getByPlaceholderText('NAME'), { target: { value: 'A' } });
     expect(screen.getByText('This changes PROD.')).toBeInTheDocument();
@@ -136,13 +136,13 @@ describe('Config panel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Reset' }));
     mockBackend = { 'GET /apps/b/config?env=prod': { env: 'prod', vars: [{ name: 'P', value: '1' }], editable: false, canEdit: false, reason: 'platform deployment (Helm chart)' } };
     render(<ConfigPanel repo="b" env="prod" />);
-    expect(await screen.findByText('platform deployment (Helm chart)')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText('platform deployment (Helm chart)')).toBeInTheDocument());
     mockBackend = { 'GET /apps/c/config?env=dev': { env: 'dev', vars: [], editable: true, canEdit: false } };
     render(<ConfigPanel repo="c" env="dev" />);
-    expect(await screen.findByText(/needs developer, maintainer or manager rights/)).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText(/needs developer, maintainer or manager rights/)).toBeInTheDocument());
     mockBackend = { 'GET /apps/d/config?env=dev': new Error('boom') };
     render(<ConfigPanel repo="d" env="dev" />);
-    expect(await screen.findByText('boom')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText('boom')).toBeInTheDocument());
   });
 });
 
@@ -152,7 +152,7 @@ describe('Monitoring (Grafana)', () => {
     const del = jest.fn(() => ({ deleted: true }));
     mockBackend = { 'GET /apps/app/grafana': { inGit: true, orgId: 7, dashboards: [dash('grafana/dashboard.json'), dash('grafana/x.json', false)] }, 'POST /apps/app/grafana/delete': del };
     render(<GrafanaTab entity={entity('app-gitops')} />);
-    expect(await screen.findByTitle('Grafana — T grafana/dashboard.json')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTitle('Grafana — T grafana/dashboard.json')).toBeInTheDocument());
     fireEvent.click(screen.getByRole('tab', { name: 'T grafana/x.json' }));
     expect(screen.getByText('Dashboard is in git, not in Grafana yet')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Check again' }));
@@ -170,21 +170,21 @@ describe('Monitoring (Grafana)', () => {
     await waitFor(() => expect(add).toHaveBeenCalled());
     mockRole = { ...mockRole, maintainer: false };
     const view = render(<GrafanaTab entity={entity('app-gitops')} />);
-    expect(await within(view.container).findByText(/Only maintainers and managers of orchid can add dashboards/)).toBeInTheDocument();
+    await waitFor(() => expect(within(view.container).getByText(/Only maintainers and managers of orchid can add dashboards/)).toBeInTheDocument());
     mockBackend = { 'GET /apps/z/grafana': new Error('grafana down') };
     render(<GrafanaTab entity={entity('z-gitops')} />);
-    expect(await screen.findByText('grafana down')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText('grafana down')).toBeInTheDocument());
   });
   it('the manage list (Edit deployment)', async () => {
     mockBackend = { 'GET /apps/app/grafana': { inGit: true, orgId: 7, dashboards: [dash('grafana/x.json')] }, 'POST /apps/app/grafana': new Error('exists') };
     render(<GrafanaManage repo="app" project="orchid" />);
-    expect(await screen.findByText('T grafana/x.json')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText('T grafana/x.json')).toBeInTheDocument());
     fireEvent.click(screen.getByRole('button', { name: '+ Add dashboard (standard health)' }));
-    expect(await screen.findByText('exists')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText('exists')).toBeInTheDocument());
     mockRole = { ...mockRole, maintainer: false };
     mockBackend = { 'GET /apps/e/grafana': { inGit: false, dashboards: [] } };
     render(<GrafanaManage repo="e" project="orchid" />);
-    expect(await screen.findByText(/is empty/)).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText(/is empty/)).toBeInTheDocument());
   });
 });
 
@@ -195,7 +195,7 @@ describe('Secrets tab', () => {
     const del = jest.fn(() => ({ applyCmd: 'kubectl after-delete' }));
     mockBackend = { 'GET /apps/app/secrets?env=dev': list(), 'GET /apps/app/secrets?env=prod': list({ env: 'prod', canEdit: false, secrets: [] }), 'GET /apps/app/config': { vars: [], editable: true, canEdit: true }, 'GET /apps/app/deployment/setup': { commands: [{ n: 1, title: 'once', cmd: 'x', env: 'once', creates: ['ns'], explain: 'e' }] }, 'POST /apps/app/secrets/delete': del, 'POST /apps/app/secrets': set, 'POST /apps/app/deployment/eso-login': { cmd: 'rotated' } };
     render(<SecretsTab entity={entity('app-gitops', { 'everesto.live/namespace': 'app' })} />);
-    expect(await screen.findByText('CHANGE_ME — not set yet')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText('CHANGE_ME — not set yet')).toBeInTheDocument());
     fireEvent.click(screen.getByRole('button', { name: 'Add secret' }));
     const dialog = screen.getByRole('dialog');
     const valueOf = (d: HTMLElement) => d.querySelector('input[type=password]')!;
@@ -211,14 +211,14 @@ describe('Secrets tab', () => {
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete' }));
     await waitFor(() => expect(del).toHaveBeenCalledWith({ env: 'dev', name: 'DB' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Renew cluster access' }));
-    expect(await screen.findByText('rotated')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText('rotated')).toBeInTheDocument());
     fireEvent.click(screen.getByRole('button', { name: /prod · prod-app/ }));
-    expect(await screen.findByText(/changing prod secrets needs manager rights/)).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText(/changing prod secrets needs manager rights/)).toBeInTheDocument());
   });
   it('Backstage itself: prod only, names only, no setup / renew', async () => {
     mockBackend = { 'GET /apps/backstage-app/secrets?env=prod': list({ env: 'prod', canEdit: false, externalSecret: 'backstage-secrets', secrets: [{ name: 'POSTGRES_HOST', updatedAt: new Date().toISOString(), placeholder: false }] }), 'GET /apps/backstage-app/config': { vars: [], editable: false, canEdit: false } };
     render(<SecretsTab entity={entity('backstage-app-gitops', { 'everesto.live/protected': 'true', 'everesto.live/envs': 'prod', 'everesto.live/namespace': 'backstage' })} />);
-    expect(await screen.findByText('POSTGRES_HOST')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText('POSTGRES_HOST')).toBeInTheDocument());
     expect(screen.getByText(/platform deployment — read-only here/)).toBeInTheDocument();
     expect(screen.getByText(/Kubernetes Secret backstage-secrets/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /dev ·/ })).not.toBeInTheDocument();

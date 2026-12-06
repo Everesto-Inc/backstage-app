@@ -40,7 +40,7 @@ describe('Import repository', () => {
     expect(screen.getByText(/findings are shown but never block/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Import' }));
     await waitFor(() => expect(imported).toHaveBeenCalledWith({ repo: 'web', stack: 'python', tests: false, lint: true, semgrep: true, sonarqube: false, dependabot: false, trivy: 'report' }));
-    expect(await screen.findByRole('link', { name: 'Open the pull request →' })).toHaveAttribute('href', 'https://github.com/pr/9');
+    await waitFor(() => expect(screen.getByRole('link', { name: 'Open the pull request →' })).toHaveAttribute('href', 'https://github.com/pr/9'));
     expect(screen.getByText('team orchid-developers: push')).toBeInTheDocument();
     expect(screen.getByText('⚠ secret scanning off')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
@@ -49,10 +49,10 @@ describe('Import repository', () => {
   it('nothing to import, load errors, failing import', async () => {
     mockBackend = { 'GET /spaces/orchid/importable': { repos: [] } };
     render(<ImportRepoDialog project="orchid" open onClose={jest.fn()} />);
-    expect(await screen.findByText(/every repo is already in a space/)).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText(/every repo is already in a space/)).toBeInTheDocument());
     mockBackend = { 'GET /spaces/lotus/importable': new Error('only maintainers') };
     render(<ImportRepoDialog project="lotus" open onClose={jest.fn()} />);
-    expect(await screen.findByText('only maintainers')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText('only maintainers')).toBeInTheDocument());
   });
   it('a failing import is a toast', async () => {
     mockBackend = { 'GET /spaces/orchid/importable': { repos: [{ name: 'a', language: 'Python' }] }, 'POST /spaces/orchid/import': new Error('default branch is master') };
@@ -82,18 +82,18 @@ describe('Create space', () => {
     fireEvent.change(screen.getAllByRole('textbox')[1], { target: { value: 'the lotus team' } });
     fireEvent.click(screen.getByRole('button', { name: 'Create space' }));
     await waitFor(() => expect(created).toHaveBeenCalledWith({ name: 'my-lotus', description: 'the lotus team' }));
-    expect(await screen.findByText('space lotus created')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText('space lotus created')).toBeInTheDocument());
     expect(onCreated).toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
   });
   it('only owners / entity managers; errors', async () => {
     mockBackend = { 'GET /entities/okapi/spaces/suggest': { canCreate: false, free: [] } };
     const a = render(<CreateSpaceDialog entity="okapi" entityTitle="Okapi" open onClose={jest.fn()} onCreated={jest.fn()} />);
-    expect(await screen.findByText(/Only the owner or a manager of Okapi/)).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText(/Only the owner or a manager of Okapi/)).toBeInTheDocument());
     a.unmount();
     mockBackend = { 'GET /entities/x/spaces/suggest': new Error('catalog down') };
     const b = render(<CreateSpaceDialog entity="x" entityTitle="X" open onClose={jest.fn()} onCreated={jest.fn()} />);
-    expect(await screen.findByText('catalog down')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText('catalog down')).toBeInTheDocument());
     b.unmount();
     mockBackend = { 'GET /entities/y/spaces/suggest': { canCreate: true, free: ['iris'] }, 'POST /entities/y/spaces': new Error('taken') };
     render(<CreateSpaceDialog entity="y" entityTitle="Y" open onClose={jest.fn()} onCreated={jest.fn()} />);
