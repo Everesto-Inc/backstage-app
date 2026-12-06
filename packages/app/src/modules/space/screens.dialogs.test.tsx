@@ -26,12 +26,16 @@ const choose = (index: number, option: RegExp) => {
 describe('Import repository', () => {
   it('pick a repo (stack from its language), switches, Trivy report, import → the PR + what was done', async () => {
     const imported = jest.fn(() => ({ prUrl: 'https://github.com/pr/9', done: ['branch', 'access: team orchid-developers: push'], warn: ['secret scanning off'] }));
-    mockBackend = { 'GET /spaces/orchid/importable': { repos: [{ name: 'old-java', language: 'Java', private: true, description: 'a legacy service' }, { name: 'web', language: 'TypeScript', private: false, description: '' }] }, 'POST /spaces/orchid/import': imported };
+    mockBackend = { 'GET /spaces/orchid/importable': { repos: [{ name: 'old-java', language: 'Java', private: true, description: 'a legacy service' }, { name: 'web', language: 'TypeScript', private: false, description: '' }, { name: 'my_portfolio', language: 'TypeScript', private: false, description: '', problem: 'rename it on GitHub' }] }, 'POST /spaces/orchid/import': imported };
     const onClose = jest.fn();
     render(<ImportRepoDialog project="orchid" open onClose={onClose} />);
     await screen.findByText('Repositories that are in no space yet');
     choose(0, /old-java · Java · private — a legacy service/);
     expect(selects()[1]).toHaveTextContent('Java (Maven)');
+    fireEvent.mouseDown(selects()[0]);
+    expect(within(screen.getByRole('listbox')).getByRole('option', { name: /my_portfolio/ })).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByText('Not yet: rename it on GitHub')).toBeInTheDocument();
+    fireEvent.keyDown(screen.getByRole('listbox'), { key: 'Escape' });
     choose(0, /^web/);
     expect(selects()[1]).toHaveTextContent('Docker only');
     choose(1, /Python/);

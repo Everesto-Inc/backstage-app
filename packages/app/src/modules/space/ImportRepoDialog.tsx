@@ -15,7 +15,8 @@ import { STATUS } from '../tools/charts';
  * Backend: GET /spaces/:space/importable · POST /spaces/:space/import → opens a pull request in the repo
  * (nothing changes until it is merged), registers the repo with the space, SonarQube, team access.
  */
-type Repo = { name: string; private: boolean; description: string; language: string; defaultBranch: string };
+/** problem = why it can't be imported yet + how to fix it on GitHub (listed greyed out, not hidden) */
+type Repo = { name: string; private: boolean; description: string; language: string; defaultBranch: string; problem?: string };
 type Result = { done: string[]; warn: string[]; prUrl: string };
 const STACK_OF: Record<string, string> = { Python: 'python', Java: 'java' };
 
@@ -87,8 +88,9 @@ export const ImportRepoDialog = ({ project, open, onClose }: { project: string; 
               <TextField select fullWidth variant="outlined" size="small" label="Repository" value={repo} onChange={e => pick(e.target.value)}
                 helperText={repos.value.length ? 'Repositories that are in no space yet' : 'No repository to import — every repo is already in a space'}>
                 {repos.value.map(r => (
-                  <MenuItem key={r.name} value={r.name}>
+                  <MenuItem key={r.name} value={r.name} disabled={!!r.problem} style={r.problem ? { display: 'block', whiteSpace: 'normal' } : undefined}>
                     {r.name}{r.language ? ` · ${r.language}` : ''}{r.private ? ' · private' : ''}{r.description ? ` — ${r.description.slice(0, 50)}` : ''}
+                    {r.problem && <Typography variant="caption" component="div" style={{ color: STATUS.warning }}>Not yet: {r.problem}</Typography>}
                   </MenuItem>
                 ))}
               </TextField>

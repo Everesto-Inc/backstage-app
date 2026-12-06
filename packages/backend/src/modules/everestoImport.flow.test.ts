@@ -1,6 +1,6 @@
 /** Import repository: which repos are offered, the checks, the onboarding branch + PR, registry + catalog. */
 import { ConfigReader } from '@backstage/config';
-import { importRepo, importableRepos } from './everestoImport';
+import { importProblem, importRepo, importableRepos, suggestName } from './everestoImport';
 import * as actions from './everestoActions';
 import * as manage from './everestoManage';
 import * as registry from './everestoRegistry';
@@ -56,7 +56,17 @@ describe('importableRepos', () => {
       'GET /orgs/Everesto-Inc/repos?per_page=100&page=2': { json: [{ name: 'x-gitops' }, { name: 'loop' }, { name: 'agency-backend' }, { name: 'arch', archived: true }, { name: 'fk', fork: true }, { name: 'Bad Name' }, { name: 'keep' }] },
     });
     const list = await importableRepos(config);
-    expect(list.map(r => r.name)).toEqual([...page1.map(r => r.name), 'keep']);
+    expect(list.map(r => r.name)).toEqual([...page1.map(r => r.name), 'Bad Name', 'keep']);
+    expect(list.find(r => r.name === 'Bad Name')?.problem).toMatch(/rename it on GitHub.*"bad-name"/);
+  });
+});
+
+describe('why a repo cannot be imported yet', () => {
+  it('names Kubernetes can use; main as default branch', () => {
+    expect(importProblem({ name: 'my_portfolio', default_branch: 'dev' })).toMatch(/"my-portfolio"/);
+    expect(importProblem({ name: 'web', default_branch: 'dev' })).toMatch(/default branch is "dev"/);
+    expect(importProblem({ name: 'web', default_branch: 'main' })).toBeUndefined();
+    expect(suggestName('__My__Big_Portfolio!!')).toBe('my-big-portfolio');
   });
 });
 

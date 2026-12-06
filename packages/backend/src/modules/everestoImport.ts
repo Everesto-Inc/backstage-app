@@ -31,11 +31,28 @@ const NAME = /^[a-z0-9][a-z0-9-]{0,99}$/;
 
 export type ImportInput = Switches & { repo: string; stack: Stack; dependabot: boolean };
 
-const importable = (r: any, registry: Record<string, string>) =>
-  !r.archived && !r.fork && NAME.test(r.name) && !r.name.endsWith('-gitops')
-  && !PLATFORM_REPOS.has(r.name) && !PROTECTED_SYSTEMS.includes(r.name) && !registry[r.name];
+/** Hidden from the Import list: already in a space, platform plumbing, gitops repos, archived, forks. */
+const hidden = (r: any, registry: Record<string, string>) =>
+  r.archived || r.fork || String(r.name).endsWith('-gitops')
+  || PLATFORM_REPOS.has(r.name) || PROTECTED_SYSTEMS.includes(r.name) || !!registry[r.name];
 
-/** Repos of the org that can be imported (in no space yet, not platform, not gitops). */
+/** Pure: a name Backstage + Kubernetes accept (lowercase a-z 0-9 -), e.g. "My_Portfolio" → "my-portfolio". */
+export const suggestName = (name: string) =>
+  name.toLowerCase().replaceAll(/[^a-z0-9-]+/g, '-').replaceAll(/-{2,}/g, '-').replace(/^-/, '').replace(/-$/, '').slice(0, 100);
+
+/** Pure: why a listed repo can't be imported YET, and how to fix it on GitHub — undefined = ready. */
+export function importProblem(r: { name: string; default_branch?: string }): string | undefined {
+  if (!NAME.test(r.name)) {
+    return `the name can only use lowercase letters, digits and "-" (it becomes Kubernetes object names) — rename it on GitHub: Settings → General → Repository name, e.g. "${suggestName(r.name)}"`;
+  }
+  if (r.default_branch && r.default_branch !== 'main') {
+    return `the default branch is "${r.default_branch}" — Loop builds and deploys from "main": GitHub → Settings → General → Default branch → main`;
+  }
+  return undefined;
+}
+
+/** Repos of the org that can be imported (in no space yet, not platform, not gitops) — with the reason when one
+ *  can't be imported yet (name, default branch), instead of silently leaving it out. */
 export async function importableRepos(config: Config) {
   const token = await githubToken(config, OWNER);
   const registry = await readRegistry(token, true);
@@ -46,9 +63,10 @@ export async function importableRepos(config: Config) {
     all.push(...list);
     if (list.length < 100) break;
   }
-  return all.filter(r => importable(r, registry)).map(r => ({
+  return all.filter(r => !hidden(r, registry)).map(r => ({
     name: r.name as string, private: !!r.private, description: (r.description ?? '') as string,
     language: (r.language ?? '') as string, defaultBranch: r.default_branch as string,
+    ...(importProblem(r) ? { problem: importProblem(r) } : {}),
   }));
 }
 
@@ -139,7 +157,7 @@ async function importTarget(token: string, repo: string) {
   if (info.status === 404) throw err(404, `${OWNER}/${repo} does not exist (transfer it to the org first)`);
   const registry = await readRegistry(token, true);
   if (registry[repo]) throw err(409, `${repo} already belongs to space ${registry[repo]}`);
-  if (!importable(info.json, registry)) throw err(409, `${repo} cannot be imported (archived, fork, platform or gitops repo)`);
+  if (hidden(info.json, registry)) throw err(409, `${repo} cannot be imported (archived, fork, platform or gitops repo)`);
   const base = info.json.default_branch as string;
   // Everesto convention: `main`. Backstage reads catalog-info / builds from main, and Loop's ci.yml runs on push to main.
   if (base !== 'main') {
