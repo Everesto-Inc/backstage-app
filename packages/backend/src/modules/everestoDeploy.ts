@@ -68,7 +68,7 @@ export async function builds(config: Config, repo: string) {
 /** The one-time root app that creates every tenant app from git. */
 const TENANTS_BOOTSTRAP = {
   title: 'ONE-TIME platform bootstrap (owner): the root app that creates every tenant app from git — not needed again',
-  cmd: `sudo kubectl apply -n argocd -f https://raw.githubusercontent.com/${OWNER}/${PLATFORM_REPO}/main/platform/tenants-root.yaml`,
+  cmd: `# ${PLATFORM_REPO} is private: from a checkout of ${OWNER}/${PLATFORM_REPO} on the control-plane\nsudo kubectl apply -n argocd -f platform/tenants-root.yaml`,
 };
 
 /** Checks of the Create deployment form that need no network (names, sizes, health path, Redis switch). */
