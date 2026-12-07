@@ -1,5 +1,5 @@
 import { baseRepo, parseRegistry, setRegistryEntry } from './everestoRegistry';
-import { guardEntity, repoOfTarget, typeFromCi, typeIsChecked } from './everestoCatalogGuard';
+import { ciAnnotations, guardEntity, repoOfTarget, typeFromCi, typeIsChecked } from './everestoCatalogGuard';
 
 const REG = `# Which DevOps Space owns which repository — written by Backstage only.
 apps:
@@ -69,5 +69,28 @@ describe('catalog guard — the CI file decides the type (repos evolve)', () => 
     expect(typeIsChecked(comp(), 'loop', reg)).toBe(false);                                // not a registered app
     expect(typeIsChecked(comp({ 'everesto.live/protected': 'true' }), 'heritage', reg)).toBe(false);
     expect(typeIsChecked({ ...comp(), kind: 'Resource' }, 'heritage', reg)).toBe(false);
+  });
+});
+
+describe('catalog guard — the CI file decides the tool icons', () => {
+  const ci = (switches: string) => `jobs:\n  loop:\n    uses: Everesto-Inc/loop/.github/workflows/pipeline.yml@${'a'.repeat(40)} # v1.2.0\n    with:\n      stack: docker\n${switches}`;
+  it('Loop CI → its tools, from its switches (heritage: CI added by hand, no annotations yet)', () => {
+    const a = ciAnnotations('heritage', ci('      tests: true\n      lint: true\n      semgrep: true\n      sonarqube: false\n'), { 'github.com/project-slug': 'Everesto-Inc/heritage' });
+    expect(a).toEqual({
+      'github.com/project-slug': 'Everesto-Inc/heritage',
+      'everesto.live/ci-workflow': 'ci.yml', 'everesto.live/image': 'ghcr.io/everesto-inc/heritage', 'everesto.live/loop': 'v1.2.0',
+      'everesto.live/gitleaks': 'on', 'everesto.live/trivy': 'on', 'everesto.live/tests': 'on', 'everesto.live/lint': 'on', 'everesto.live/semgrep': 'on',
+    });
+  });
+  it('switches off → shown as off; SonarQube on → its key (an existing key is kept)', () => {
+    const a = ciAnnotations('app', ci('      tests: false\n      semgrep: false\n      sonarqube: true\n'))
+    expect([a['everesto.live/tests'], a['everesto.live/semgrep'], a['sonarqube.org/project-key']]).toEqual(['off', 'off', 'app']);
+    expect(ciAnnotations('app', ci('      sonarqube: true\n'), { 'sonarqube.org/project-key': 'custom' })['sonarqube.org/project-key']).toBe('custom');
+  });
+  it('CI removed → CI tools removed, other annotations kept; GitHub unknown or other CI → unchanged', () => {
+    const cur = { 'github.com/project-slug': 'x', 'everesto.live/semgrep': 'on', 'everesto.live/image': 'img' };
+    expect(ciAnnotations('app', null, cur)).toEqual({ 'github.com/project-slug': 'x' });
+    expect(ciAnnotations('app', undefined, cur)).toBe(cur);
+    expect(ciAnnotations('app', 'on: push\njobs: {}', cur)).toBe(cur);
   });
 });

@@ -4,9 +4,10 @@
  * spec.system / spec.owner forced to the registered space; a mismatch is logged. The platform catalog
  * (everesto-catalog) is trusted as-is.
  *
- * Its type follows the repo too: a repo evolves ("repository only" today, Loop CI tomorrow), so the CI file decides —
- * .github/workflows/ci.yml using Loop → a pipeline ('service'); no ci.yml → 'repository'. catalog-info.yaml's own
- * spec.type is only the starting value.
+ * Its type and its CI tool annotations follow the repo too: a repo evolves ("repository only" today, Loop CI
+ * tomorrow), so the CI file decides — .github/workflows/ci.yml using Loop → a pipeline ('service') with the tools its
+ * switches turn on (the icons on the app's page); no ci.yml → 'repository', no CI tools. catalog-info.yaml's own
+ * values are only the starting point.
  */
 import { specText } from './everestoCommon';
 import { Entity } from '@backstage/catalog-model';
@@ -15,6 +16,7 @@ import { LoggerService, coreServices, createBackendModule } from '@backstage/bac
 import { CatalogProcessor, catalogProcessingExtensionPoint } from '@backstage/plugin-catalog-node';
 import { gh, githubToken } from './everestoActions';
 import { REGISTRY_REPO, baseRepo, readRegistry } from './everestoRegistry';
+import { isLoopV11, loopRef, readSwitches } from './everestoLoop';
 
 /** Pure: repo name from a location target like https://github.com/Everesto-Inc/<repo>/blob/main/catalog-info.yaml */
 export function repoOfTarget(target: string): string | undefined {
@@ -43,6 +45,32 @@ export function typeFromCi(current: string | undefined, ci: string | null | unde
   return loop && (current === 'repository' || !current) ? 'service' : current;
 }
 
+/** The CI tool annotations a Loop ci.yml implies (value undefined = the annotation goes away). SonarQube's key is
+ *  only added (the project is created by Edit pipeline); a key already set is kept. */
+export const CI_TOOL_KEYS = ['everesto.live/ci-workflow', 'everesto.live/image', 'everesto.live/loop', 'everesto.live/gitleaks',
+  'everesto.live/trivy', 'everesto.live/tests', 'everesto.live/lint', 'everesto.live/semgrep'] as const;
+
+export function ciAnnotations(repo: string, ci: string | null | undefined, current: Record<string, string> = {}): Record<string, string> {
+  if (ci === undefined) return current;                                    // GitHub unknown → unchanged
+  const rest = Object.fromEntries(Object.entries(current).filter(([k]) => !(CI_TOOL_KEYS as readonly string[]).includes(k)));
+  if (ci === null || !isLoopV11(ci)) return ci === null ? rest : current;  // no CI → no CI tools; other CI → unchanged
+  const sw = readSwitches(ci);
+  const onOff = (b: boolean | undefined) => (b ? 'on' : 'off');
+  const out: Record<string, string> = {
+    ...rest,
+    'everesto.live/ci-workflow': 'ci.yml',
+    'everesto.live/image': `ghcr.io/everesto-inc/${repo}`,
+    'everesto.live/loop': loopRef(ci)?.version ?? 'unknown',
+    'everesto.live/gitleaks': 'on',                                         // always in Loop
+    'everesto.live/trivy': 'on',
+    'everesto.live/tests': onOff(sw.tests),
+    'everesto.live/lint': onOff(sw.lint),
+    'everesto.live/semgrep': onOff(sw.semgrep),
+  };
+  if (sw.sonarqube && !out['sonarqube.org/project-key']) out['sonarqube.org/project-key'] = repo;
+  return out;
+}
+
 /** Pure: does the type check apply — a registered tenant app's own CI component (not its -gitops twin, not a
  *  protected platform entity such as Backstage itself)? */
 export function typeIsChecked(entity: Entity, repo: string, registry: Record<string, string>): boolean {
@@ -66,11 +94,12 @@ class SpaceGuardProcessor implements CatalogProcessor {
       this.logger.warn(`catalog guard: ${entity.kind} ${entity.metadata.name} in ${repo} claims space ${out.changedFrom}; registry says ${specText(out.entity.spec?.system)} — using the registry`);
     }
     if (!typeIsChecked(out.entity, repo, registry)) return out.entity;
+    const ci = await this.ciOf(repo);
     const current = out.entity.spec?.type as string | undefined;
-    const type = typeFromCi(current, await this.ciOf(repo));
-    if (type === current) return out.entity;
-    this.logger.info(`catalog guard: ${repo} is now '${type}' (was '${current}') — its CI file decides`);
-    return { ...out.entity, spec: { ...out.entity.spec, type } };
+    const type = typeFromCi(current, ci);
+    if (type !== current) this.logger.info(`catalog guard: ${repo} is now '${type}' (was '${current}') — its CI file decides`);
+    const annotations = ciAnnotations(repo, ci, out.entity.metadata.annotations ?? {});
+    return { ...out.entity, metadata: { ...out.entity.metadata, annotations }, spec: { ...out.entity.spec, type } };
   }
 
   /** The repo's ci.yml (null = none), cached; undefined when GitHub can't be asked (then nothing changes). */
