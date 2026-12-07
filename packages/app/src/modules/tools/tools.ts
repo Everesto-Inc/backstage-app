@@ -4,7 +4,7 @@ import { Entity } from '@backstage/catalog-model';
  * DevOps tools an application (Component) can be connected to.
  *
  * State of a tool for one application:
- *   missing    → annotation absent                → [Add]
+ *   missing    → annotation absent or "off"         → [Add]
  *   connected  → annotation present, tool answers → green
  *   error      → annotation present, tool fails   → red (e.g. SonarQube down, token revoked)
  * [Remove] (un-provision + PR removing the annotation) is shown to space owners only.
@@ -116,7 +116,8 @@ export const SECURITY_TOOL_IDS = ['secrets-scan', 'semgrep', 'trivy', 'sast', 'd
 
 export const toolState = (entity: Entity, tool: Tool): ToolState => {
   const value = entity.metadata.annotations?.[tool.annotation];
-  return value ? { kind: 'connected', value } : { kind: 'missing' };
+  // "off" = switched off in the Loop pipeline (ci.yml) → shown like a tool that isn't there, with [Add]
+  return value && value !== 'off' ? { kind: 'connected', value } : { kind: 'missing' };
 };
 
 export const CI_TOOLS = TOOLS.filter(x => x.stage === 'ci');
