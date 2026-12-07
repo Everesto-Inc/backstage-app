@@ -96,3 +96,14 @@ describe('ArgoCD Application labels', () => {
     expect(yaml).toContain('everesto.live/env: dev');
   });
 });
+
+describe('imageOf — the image of an app whose CI was added later', () => {
+  const { imageOf } = jest.requireActual('./everestoDeploy');
+  const loopCi = `jobs:\n  loop:\n    uses: Everesto-Inc/loop/.github/workflows/pipeline.yml@${'a'.repeat(40)} # v1.2.0\n`;
+  it('annotation first; else a Loop CI implies ghcr.io/everesto-inc/<repo>; no Loop → none', () => {
+    expect(imageOf('ghcr.io/everesto-inc/x', loopCi, 'app')).toBe('ghcr.io/everesto-inc/x');
+    expect(imageOf(undefined, loopCi, 'heritage')).toBe('ghcr.io/everesto-inc/heritage');
+    expect(imageOf(undefined, 'on: push', 'app')).toBeUndefined();
+    expect(imageOf(undefined, undefined, 'app')).toBeUndefined();
+  });
+});

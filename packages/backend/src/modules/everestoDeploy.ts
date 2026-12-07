@@ -31,6 +31,7 @@ import { gh, githubToken } from './everestoActions';
 import { ROLE } from './everestoRoles';
 import { argoApp } from './everestoK8s';
 import { OWNER, PROTECTED_SYSTEMS, allowed, isProtected, appInfo, commit, readFile } from './everestoManage';
+import { isLoopV11 } from './everestoLoop';
 import { REDIS_SECRET_NAMES, redisConfigured, redisProvision, redisRemove } from './everestoRedis';
 import { missingRequired, readEnvTemplate } from './everestoEnvTemplate';
 import { appDashboard, grafanaReadme } from './everestoGrafana';
@@ -116,11 +117,18 @@ function catalogWithGitops(info: string, c: { repo: string; gitops: string; proj
   return `${info.trimEnd()}\n---\napiVersion: backstage.io/v1alpha1\nkind: Resource\nmetadata:\n  name: ${c.gitops}\n  description: CD of ${c.repo} — ArgoCD dev-${c.repo} (manual sync), prod via Promote\n  annotations:\n    github.com/project-slug: ${OWNER}/${c.gitops}\n    argocd/app-name: dev-${c.repo}\n    everesto.live/namespace: ${c.nsKey}\n${when(c.publicUrl, '    everesto.live/url-dev: https://', devHost(c.repo), '\n')}${when(c.redisUser, '    everesto.live/redis: ', c.redisUser, '\n')}    backstage.io/techdocs-ref: url:https://github.com/${OWNER}/${c.gitops}/tree/main\nspec:\n  type: gitops\n  owner: ${c.project}\n  system: ${c.project}\n  dependsOn: [component:default/${c.repo}]\n`;
 }
 
+/** Pure: the app's image — the catalog-info annotation, else implied by a Loop CI (it always pushes
+ *  ghcr.io/everesto-inc/<repo>): repos evolve, and CI added by hand has no annotation (same rule as the catalog guard). */
+export function imageOf(annotation: string | undefined, ci: string | undefined, repo: string): string | undefined {
+  if (annotation) return annotation;
+  return isLoopV11(ci) ? `ghcr.io/everesto-inc/${repo}` : undefined;
+}
+
 export async function createDeployment(config: Config, repo: string, d: DeploymentInput, refs: string[], who: string) {
   const token = await githubToken(config, OWNER);
   const { info, project } = await appInfo(token, repo);
   if (!allowed(refs, project, [...ROLE.CREATE])) throw err(403, `only maintainers/managers of ${project} can create deployments`);
-  const image = component(info)?.annotations['everesto.live/image'];
+  const image = imageOf(component(info)?.annotations['everesto.live/image'], await readFile(token, repo, '.github/workflows/ci.yml'), repo);
   if (!image) throw err(409, `${repo} builds no image — CD needs a CI application with an image`);
   validateDeploymentInput(config, d);
   // The app's .env.example declares what it needs: required variables must get a value (secret or config).
