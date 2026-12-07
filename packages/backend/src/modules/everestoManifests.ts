@@ -63,7 +63,7 @@ spec:
           image: ${image}
           ports: [{ containerPort: ${d.port} }]${envBlock(d)}
           envFrom:
-            - secretRef: { name: ${repo} }   # secrets: Infisical ${repo}-gitops / ${env} (via ESO)
+            - secretRef: { name: ${repo}, optional: true }   # secrets: Infisical ${repo}-gitops / ${env} (via ESO) — optional: an app without secrets gets no Secret and must still start
           resources:
             requests: { cpu: 25m, memory: ${Math.max(32, Math.round(d.memoryMi / 2))}Mi }
             limits: { memory: ${d.memoryMi}Mi }

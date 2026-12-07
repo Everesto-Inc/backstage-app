@@ -107,3 +107,11 @@ describe('imageOf — the image of an app whose CI was added later', () => {
     expect(imageOf(undefined, undefined, 'app')).toBeUndefined();
   });
 });
+
+describe('deployment manifest — apps without secrets', () => {
+  it('the Secret is optional: ESO creates none when Infisical is empty, and the pod must still start', () => {
+    const { deployment } = jest.requireActual('./everestoManifests');
+    const yaml = deployment('site', 'ghcr.io/everesto-inc/site', 'daisy', 'dev', { port: 8080, memoryMi: 64, replicas: 1, healthPath: '/health', config: [], secrets: [] });
+    expect(yaml).toContain('secretRef: { name: site, optional: true }');
+  });
+});
