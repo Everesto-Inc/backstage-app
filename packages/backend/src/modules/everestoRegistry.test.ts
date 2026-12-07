@@ -1,5 +1,5 @@
 import { baseRepo, parseRegistry, setRegistryEntry } from './everestoRegistry';
-import { guardEntity, repoOfTarget } from './everestoCatalogGuard';
+import { guardEntity, repoOfTarget, typeFromCi, typeIsChecked } from './everestoCatalogGuard';
 
 const REG = `# Which DevOps Space owns which repository — written by Backstage only.
 apps:
@@ -45,5 +45,29 @@ describe('catalog guard', () => {
   it('repo from location target', () => {
     expect(repoOfTarget('https://github.com/Everesto-Inc/Python-Backend/tree/main/catalog-info.yaml')).toBe('python-backend');
     expect(repoOfTarget('https://github.com/someone-else/x/blob/main/catalog-info.yaml')).toBeUndefined();
+  });
+});
+
+describe('catalog guard — the CI file decides the type (repos evolve)', () => {
+  const loopCi = 'jobs:\n  loop:\n    uses: Everesto-Inc/loop/.github/workflows/pipeline.yml@abc # v1.2.0\n';
+  it.each([
+    ['repository', loopCi, 'service'],             // Loop CI added later → now a pipeline (Create deployment finds it)
+    [undefined, loopCi, 'service'],
+    ['service', loopCi, 'service'],                 // already right → unchanged
+    ['website', loopCi, 'website'],                 // a pipeline of another kind stays as it is
+    ['service', null, 'repository'],                // CI removed → repository only
+    ['service', 'on: push\njobs: {}', 'service'],  // some other CI → leave it to the catalog-info.yaml
+    ['repository', undefined, 'repository'],        // GitHub unreachable → never change on a guess
+    ['documentation', null, 'documentation'],
+  ])('%s + ci %j → %s', (current, ci, want) => expect(typeFromCi(current as string | undefined, ci as string | null | undefined)).toBe(want));
+
+  it('applies only to a registered tenant app\'s own CI component', () => {
+    const reg = { heritage: 'daisy' };
+    const comp = (annotations?: Record<string, string>) => ({ apiVersion: 'backstage.io/v1alpha1', kind: 'Component', metadata: { name: 'heritage', annotations }, spec: { type: 'repository' } });
+    expect(typeIsChecked(comp(), 'heritage', reg)).toBe(true);
+    expect(typeIsChecked(comp(), 'heritage-gitops', reg)).toBe(false);                     // the gitops twin
+    expect(typeIsChecked(comp(), 'loop', reg)).toBe(false);                                // not a registered app
+    expect(typeIsChecked(comp({ 'everesto.live/protected': 'true' }), 'heritage', reg)).toBe(false);
+    expect(typeIsChecked({ ...comp(), kind: 'Resource' }, 'heritage', reg)).toBe(false);
   });
 });
